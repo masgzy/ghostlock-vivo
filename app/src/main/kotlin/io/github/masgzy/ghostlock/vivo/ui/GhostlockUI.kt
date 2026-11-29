@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -578,19 +579,23 @@ private fun GhostlockExecutionSheet(
         allowDismiss = state.executionSheetDismissible,
         onDismissRequest = actions::onCloseExecutionSheet,
         startAction = {
-            IconButton(onClick = actions::onCopyLogs) {
-                Icon(
-                    imageVector = MiuixIcons.Copy,
-                    contentDescription = stringResource(R.string.action_copy),
-                    tint = MiuixTheme.colorScheme.onBackground,
-                )
-            }
-            IconButton(onClick = actions::onClearLogs) {
-                Icon(
-                    imageVector = MiuixIcons.Delete,
-                    contentDescription = stringResource(R.string.action_clear_logs),
-                    tint = MiuixTheme.colorScheme.onBackground,
-                )
+            /* OverlayBottomSheet lays startAction out inside a Box, so two bare
+             * IconButtons would stack on the same spot; keep them side by side. */
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(onClick = actions::onCopyLogs) {
+                    Icon(
+                        imageVector = MiuixIcons.Copy,
+                        contentDescription = stringResource(R.string.action_copy),
+                        tint = MiuixTheme.colorScheme.onBackground,
+                    )
+                }
+                IconButton(onClick = actions::onClearLogs) {
+                    Icon(
+                        imageVector = MiuixIcons.Delete,
+                        contentDescription = stringResource(R.string.action_clear_logs),
+                        tint = MiuixTheme.colorScheme.onBackground,
+                    )
+                }
             }
         },
         endAction = {
@@ -799,9 +804,20 @@ private fun GhostlockDialog(
                 }
 
                 DialogType.INPUT -> {
+                    /* The dialog text round-trips through the StateFlow-backed UI state, and a
+                     * plain String cannot carry the cursor across that hop: the first keystroke
+                     * shows the character but leaves the caret behind it. Hold the full
+                     * TextFieldValue locally so the selection survives recompositions and mirror
+                     * the plain text to the view model for the confirm handlers. */
+                    var dialogValue by remember(state.dialogVisible) {
+                        mutableStateOf(TextFieldValue(state.dialogInput))
+                    }
                     TextField(
-                        value = state.dialogInput,
-                        onValueChange = actions::onDialogInputChange,
+                        value = dialogValue,
+                        onValueChange = {
+                            dialogValue = it
+                            actions.onDialogInputChange(it.text)
+                        },
                         label = stringResource(state.dialogMessageRes),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
