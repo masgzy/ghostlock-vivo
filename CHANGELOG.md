@@ -79,9 +79,9 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
   `ManagerScannerTest` 覆盖 FolkPatch 包名。
 - 文档链接（MediaTek 取值文档、profile schema）指向本仓库。
 
-## 2026-11-28 (the test device 16.2.17.0 真机日志回归)
+## 2026-11-28 (目标真机 16.2.17.0 日志回归)
 
-针对 224a2c6 构建在 vivo the test device（6.1.145-android14-11-maybe-dirty，16.2.17.0）上
+针对 224a2c6 构建在 vivo 目标真机（6.1.145-android14-11-maybe-dirty，16.2.17.0）上
 的 TimerRoot 日志：`[cred] attempt=0..3 R=0 hello=0 recs=0 task_recs=1 failed` →
 `cred leak failed`，随后 `another GhostLock process is already running` 与
 `Cannot run program .../t98260: No such file or directory`。

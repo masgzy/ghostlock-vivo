@@ -6,7 +6,7 @@
 
 - [ ] **98260 真机回归**（Shizuku 链全流程）：内置 6.1.145 表 + 用户导入表两条路径都跑一遍，确认
   `[+] fake chain complete` 判定、APatch/FolkPatch 管理器交接（`stageKsud` 新路径）与
-  Shizuku 未就绪置灰按钮的表现。11-28 第二轮真机（the test device 16.2.17.0）已确认：泄漏窗口
+  Shizuku 未就绪置灰按钮的表现。11-28 第二轮真机（16.2.17.0）已确认：泄漏窗口
   修复生效（hello 到达、exec 分配入窗），直方图给出根因——表 `off.cred_req=0xb0`（BTF
   sizeof）而运行时 cred 是 `0xb8/0xc0 x2`（cred_jar SLAB 合并后报合并 cache 的
   object_size）；已加运行时签名自愈（唯一 count==2 cred 对自动采用 + 原地重扫）。下一轮
@@ -14,18 +14,18 @@
   selinux/fake_cred plant 阶段 `calibrate_base` 的对齐偏好是否每轮都给出
   `0xffffff7f80000000`。
 - [ ] **cred_req 无法静态预知**：`off.cred_req` 来自 BTF `sizeof(struct cred)`，但
-  SLAB 合并使运行时 bytes_req 可能不同（the test device：0xb0 → 0xb8）。运行时自愈已兜底；
+  SLAB 合并使运行时 bytes_req 可能不同（目标真机：0xb0 → 0xb8）。运行时自愈已兜底；
   如上游/社区发现更多机型样本，考虑把 cred 尺寸区间发现也反馈进表（`off.cred_req_hint`）
   或在文档标注该字段「尽力而为」。
 - [ ] **TimerRoot 链 `[site] ... differs from profile` 后的表校验**：运行时探测到的
-  do_timer_create 调用点（如 the test device 16.2.17.0 的 `0x1a2c34`）与编译 profile 不同属正常，
+  do_timer_create 调用点（如目标真机 16.2.17.0 的 `0x1a2c34`）与编译 profile 不同属正常，
   但当前几何块不携带 `off.timer_site_low21`/`off.copy_process_low21`，无法在运行前把
   "表与内核是否同源"校验到调用点级别；可让 Rust 提取器（`tools/extract_rs/src/derive.rs`
   已有 disasm 能力）把两值写进表并在 `info` 预检时对比告警。
 - [ ] **Ghostlock 链真机回归**（CVE-2026-43499）：W1→W2→W3 全链 + KSU/APatch late-load，
   重点验证 W3 每轮 slab 清理与 leaf 探测 6 次改动的成功率变化（vivo/iQOO 设备）。
   11-28 日志里 Ghostlock 解析段 `pselect_waiter_shift derivation failed: ... -216`
-  走了 family 默认值（`pselect_waiter_shift=1`），需在真机上确认该默认值对 the test device 成立。
+  走了 family 默认值（`pselect_waiter_shift=1`），需在真机上确认该默认值对目标机成立。
 - [ ] **CI 观察一轮**：APatch 移植改动较大（原生 + Kotlin），等 Actions 全绿后发 pre-release。
 - [ ] **REPLACE_XZ 流式化**：`XzDecoder` 目前整输入整输出驻留（768 MiB 输入上限 + 全量
   解压缓冲），大分区（非 vivo 的 vendor_boot/system 逐块 XZ）有 OOM 风险。改用

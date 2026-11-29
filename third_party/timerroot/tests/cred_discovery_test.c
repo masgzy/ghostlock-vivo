@@ -1,5 +1,5 @@
 /* Host test for the runtime cred-signature discovery in timer98260.c.
- * Reproduces the the test device 16.2.17.0 observation: table cred_req=0xb0
+ * Reproduces the 16.2.17.0 test-device observation: table cred_req=0xb0
  * (BTF sizeof), runtime cred pair 0xb8/0xc0 x2 among a busy histogram. */
 #define main t98260_disabled_main
 #include "timer98260.c"
