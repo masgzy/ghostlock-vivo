@@ -630,7 +630,12 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                         state.pending.clear()
                         state.offset = handle.filePointer
                         if (line.isNotEmpty()) {
-                            runCatching { callback.onLog("<k> $line") }
+                            /* Raw, no <k>/<t> wrapper: t98260 lines carry their
+                             * own [+]/[*]/[!]/[t] markers, which FormatLogUseCase
+                             * colors exactly like the GhostLock native log — the
+                             * TimerRoot chain used to render as a wall of uniform
+                             * teal with zero progress visibility. */
+                            runCatching { callback.onLog(line) }
                         }
                     } else {
                         state.pending.append(byte.toChar())
@@ -653,7 +658,9 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         if (!handoffLog.isFile) return
         runCatching {
             handoffLog.readLines().filter { it.isNotBlank() }.forEach { line ->
-                runCatching { callback.onLog("<k> $line") }
+                /* Raw relay: the script's own [+]/[*]/[!] markers drive the
+                 * log coloring, same as the GhostLock ksu log. */
+                runCatching { callback.onLog(line) }
             }
         }
     }
@@ -693,7 +700,8 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         }
         val lines = runCatching { infoLog.readLines() }.getOrDefault(emptyList())
         lines.filter { it.isNotBlank() }.take(30).forEach { line ->
-            runCatching { callback.onLog("<k> $line") }
+            /* Raw relay so the [info]/[geo] banner lines color themselves. */
+            runCatching { callback.onLog(line) }
         }
         val banner = lines.firstOrNull { it.contains("[info] build=") }
         if (banner == null) {
@@ -797,6 +805,14 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
             append("grep -q '^kernelsu[[:space:]]' /proc/modules 2>/dev/null && \\\n")
             append("  echo \"[+] KernelSU module resident\" >>\"\$LOG\" || \\\n")
             append("  echo '[!] kernelsu module not resident in /proc/modules' >>\"\$LOG\"\n")
+            /* Cold-start the manager for the app's launch: a manager process
+             * left over from before the escalation (the user had it open to
+             * check things) crashes when the launch intent resumes it against
+             * a half-initialized KernelSU — reported as "the auto-launched
+             * manager crashes, reopening manually works". Root can always
+             * force-stop; when nothing was running this is a no-op. */
+            append("am force-stop '$pkg' 2>/dev/null\n")
+            append("echo \"[*] manager $pkg force-stopped for a cold start\" >>\"\$LOG\"\n")
         }
     }
 }

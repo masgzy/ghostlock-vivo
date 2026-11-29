@@ -175,6 +175,7 @@ private fun GhostlockRoute(
             override fun onStatusClick() = viewModel.onStatusClick()
             override fun onCloseExecutionSheet() = viewModel.onCloseExecutionSheet()
             override fun onCopyLogs() = viewModel.copyLogs()
+            override fun onClearLogs() = viewModel.clearLogs()
             override fun onImportOffsetsHocon() = viewModel.importOffsetsHocon()
             override fun onImportOffsetsJson() = viewModel.importOffsetsJson()
             override fun onDocumentsResult(request: DocumentRequest, uris: List<String>) =

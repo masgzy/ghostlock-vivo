@@ -6,6 +6,38 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-11-29 (第三轮真机反馈)
+
+- **「内置 998KB 失败、release 8MB 成功」之谜——二者是同一构建**：对 f62fc58 与
+  33b70ca 两个 CI 产物做了逐字节对比：release 的 `libtimerroot.so`（9,278,200 B）与
+  APK 内打包的 `lib/arm64-v8a/libtimerroot.so`（1,022,752 B）**四个 PT_LOAD 段完全
+  同源**，唯一差异是 ELF 头里 5 个字节（`e_shoff/e_shnum/e_shstrndx`——
+  `llvm-strip` 移除 `.symtab/.strtab/.debug_*` 后的目录指针改写）。release 资产带全量
+  DWARF 未 strip，APK 内是 strip 后的同一次编译。**功能零差别**——真机上「导入 8MB
+  才成功」的差别来自运行时条件（slab 合并状态、时机），不是二进制本身；内置版失败的
+  根因（cred_req 表值 0xb0 vs 合并后 0xb8/0xc0）已由 f62fc58 的直方图签名自愈修复。
+  未 strip 资产的成因：CI 先 build+strip `build/native/libtimerroot.so`，随后 Gradle
+  `buildTimerRootNative`（全新工作区无任务历史，永不 UP-TO-DATE）重跑 `build.sh`
+  覆盖回未 strip 版本并被上传。现在该 Gradle 任务自带 doLast 原地 strip：release 资产
+  与 APK 内二进制逐字节一致，下载体积 9.3 MB → 1.0 MB。
+- **自动拉起管理器闪退**（拉起即闪退、手动重开正常）双管齐下：
+  - 根脚本（`ghostlock-ksu.sh`）末尾新增 `am force-stop <manager>`：提权前就开着的管理器
+    进程在半初始化的 KernelSU 上被 launch intent 恢复时会闪退，force-stop 保证拉起的是
+    冷启动进程（无进程时是 no-op；原生侧自带拉起路径早有同样的 force-stop，App 侧拉起
+    一直缺这一步）；
+  - App 侧拉起前固定 3 s settle 延迟并写日志（`[*] launching root manager in 3s`），
+    覆盖 ksud 首轮初始化与管理器启动的竞态。两条链（43499/98260）共用此路径。
+- **98260 进度可见性**（原来整条链是一堵同色墙、长等待阶段零反馈）：
+  - UserService 不再用 `<k>` 前缀转发 t98260 输出/预检 banner/handoff 日志，改为原样
+    转发——`[+]` 绿、`[*]` 黄、`[!]`/`[-]` 红，与 43449 链的原生日志同规则；
+  - `FormatLogUseCase` 新增 `<t>` 链路标记与 `LogTone.TimerRoot`（天蓝 #7DD3FC）：
+    UserService 自己的 98260 状态行有了独立颜色；`[t] <stage> <ms>` 阶段时间行染进度
+    蓝；`[cred] attempt=… failed` 这类带失败字样的诊断行按 Error 红；
+  - 内核侧最长的静默阶段（kernelsu 模块驻留等待，上限 60 s）每 5 s 打一条心跳
+    `[*] waiting for the kernelsu module (Ns)`。
+- **日志面板清空按钮**：执行日志 sheet 标题栏新增垃圾桶图标（miuix `Delete`），
+  与复制按钮并列，一键清空当前日志；运行中清空安全（后续日志行继续追加）。
+
 ### Synced from upstream (LSPosed/LSPrivilege, fork point 6641116 → d1dbb2d)
 
 - **APatch 管理器支持**（上游 #988 全量移植，含我方仓库冲突的手工合并）：

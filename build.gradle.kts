@@ -180,6 +180,28 @@ tasks.register<Exec>("buildTimerRootNative") {
         fileTree("third_party/timerroot") { include("*.c", "*.h", "build.sh") },
     )
     outputs.file(file("build/native/libtimerroot.so"))
+    /* Strip in place: this task's output is uploaded verbatim as the release
+     * `libtimerroot.so` asset. Without the strip the asset kept its full
+     * DWARF + .symtab (9.3 MB vs 1.0 MB) while the APK packaged a stripped
+     * copy, and users concluded the "8 MB release so" differed from the
+     * "998 KB bundled one" — the two were the same compile, the release copy
+     * merely unstripped. CI's own strip step runs before Gradle, and in a
+     * fresh CI workspace this task is never UP-TO-DATE (no prior task
+     * history), so it re-runs build.sh and would overwrite the stripped
+     * file. Stripping here makes build/native always match the packaged
+     * binary byte-for-byte, whatever path built it. Paths are captured as
+     * plain strings for the configuration cache, mirroring the jniLibs
+     * strips below. */
+    val stripPath = File(extractNdkTools().clang)
+        .resolveSibling("llvm-strip").absolutePath
+    val output = File(rootDir, "build/native/libtimerroot.so").absolutePath
+    doLast {
+        val code = ProcessBuilder(stripPath, "--strip-all", output)
+            .inheritIO()
+            .start()
+            .waitFor()
+        check(code == 0) { "llvm-strip failed with $code" }
+    }
 }
 
 tasks.register<Copy>("prepareTimerRootJniLibs") {

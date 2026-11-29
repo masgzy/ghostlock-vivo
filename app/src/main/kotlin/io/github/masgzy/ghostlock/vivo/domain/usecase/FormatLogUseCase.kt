@@ -14,6 +14,7 @@ class FormatLogUseCase {
             .removePrefix("<b> ")
             .removePrefix("<s> ")
             .removePrefix("<k> ")
+            .removePrefix("<t> ")
         val tone = when {
             text.startsWith("<->") -> LogTone.Error
             text.startsWith("<b>") ->
@@ -27,11 +28,22 @@ class FormatLogUseCase {
             text.startsWith("<k>") ->
                 if (tagged.startsWith("result:")) resultTone(tagged) else LogTone.Kotlin
 
+            /* TimerRoot chain status lines (<t>) keep their own tone so the
+             * two chains stay distinguishable in the shared log; relayed
+             * t98260 output arrives raw and colors itself through the marker
+             * rules below, exactly like the GhostLock native log. */
+            text.startsWith("<t>") -> if (looksLikeError(tagged)) LogTone.Error else LogTone.TimerRoot
             tagged.startsWith("result:") -> resultTone(tagged)
             isWriteRound(message) -> if (marker == '-' || marker == '!') LogTone.Error else LogTone.Progress
             marker == '+' -> LogTone.Success
             marker == '-' || marker == '!' -> LogTone.Error
             marker == '*' -> LogTone.Warning
+            /* t98260 tmark stage lines: "[t] leak 1234 ms" — the sourceTag
+             * regex already ate the [t] prefix, so match the raw text. */
+            text.startsWith("[t] ") -> LogTone.Progress
+            /* Tagged t98260 diagnostics whose payload says the attempt died
+             * ("[cred] attempt=0 R=0 ... failed") read as errors, not info. */
+            looksLikeError(message) -> LogTone.Error
             body.startsWith("error", ignoreCase = true) -> LogTone.Error
             body.startsWith("warning", ignoreCase = true) -> LogTone.Warning
             else -> LogTone.Default

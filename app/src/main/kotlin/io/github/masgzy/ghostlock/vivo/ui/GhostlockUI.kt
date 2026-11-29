@@ -88,6 +88,7 @@ import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Copy
+import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -236,6 +237,7 @@ interface GhostlockActions {
     fun onStatusClick()
     fun onCloseExecutionSheet()
     fun onCopyLogs()
+    fun onClearLogs()
     fun onImportOffsetsHocon()
     fun onImportOffsetsJson()
     fun onDocumentsResult(request: DocumentRequest, uris: List<String>)
@@ -580,6 +582,13 @@ private fun GhostlockExecutionSheet(
                 Icon(
                     imageVector = MiuixIcons.Copy,
                     contentDescription = stringResource(R.string.action_copy),
+                    tint = MiuixTheme.colorScheme.onBackground,
+                )
+            }
+            IconButton(onClick = actions::onClearLogs) {
+                Icon(
+                    imageVector = MiuixIcons.Delete,
+                    contentDescription = stringResource(R.string.action_clear_logs),
                     tint = MiuixTheme.colorScheme.onBackground,
                 )
             }
@@ -1438,6 +1447,7 @@ private fun lineColor(color: Int): Color = when (color) {
     0xFF5FD68A.toInt() -> Color(0xFF5FD68A)
     0xFFFFC94D.toInt() -> Color(0xFFFFC94D)
     0xFF60A5FA.toInt() -> Color(0xFF60A5FA)
+    0xFF7DD3FC.toInt() -> Color(0xFF7DD3FC)
     else -> Color(0xFFD1D5DB)
 }
 

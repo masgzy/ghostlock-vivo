@@ -30,6 +30,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -1190,10 +1191,18 @@ class GhostlockViewModel(
 
     /** Best-effort follow-up after a successful run: launch the selected (or
      * auto-resolved) root manager so the user lands on the manager screen
-     * instead of the log. Failures are logged, never fatal. */
+     * instead of the log. Failures are logged, never fatal.
+     *
+     * The handoff scripts force-stop a stale manager process before the
+     * chain completes (a pre-escalation manager crashes when the launch
+     * intent resumes it mid-init — the reported "auto-launched manager
+     * crashes, manual reopen works"); this settle delay covers the other
+     * half, ksud's first-run setup racing the manager's start. */
     private fun maybeLaunchRootManager() {
         if (!repository.launchManagerOnSuccess()) return
         viewModelScope.launch(Dispatchers.Main) {
+            appendLog("[*] launching root manager in 3s (daemon settle)")
+            delay(LAUNCH_MANAGER_SETTLE_MS)
             val pkg = runCatching { repository.launchRootManager() }.getOrNull()
             if (pkg != null) {
                 appendLog("[+] launched root manager: $pkg")
@@ -1528,6 +1537,13 @@ class GhostlockViewModel(
         val text = state.value.logLines.joinToString(separator = "") { it.text }
         send(GhostlockEffect.Clipboard(text))
         send(GhostlockEffect.Toast(R.string.copied))
+    }
+
+    /** Empties the execution log panel (the trash button in the sheet
+     * header). Lines appended by a still-running chain keep arriving, so
+     * this is safe mid-run. */
+    fun clearLogs() {
+        mutableState.update { it.copy(logLines = emptyList()) }
     }
 
     fun importOffsetsHocon() =
@@ -1921,6 +1937,12 @@ class GhostlockViewModel(
 
     private companion object {
         const val VendorBootFileName = "vendor_boot.img"
+
+        /** Pause between "chain completed" and the manager launch: ksud's
+         * first-run setup races a manager started the instant the chain
+         * ends (reported as the auto-launched manager crashing on open,
+         * manual reopen always working). */
+        const val LAUNCH_MANAGER_SETTLE_MS = 3_000L
 
         /** A real vendor_boot is tens of megabytes; below this it is not one. */
         const val MinVendorBootBytes = 64L * 1024
@@ -2362,6 +2384,7 @@ class GhostlockViewModel(
         LogTone.Progress -> 0xFF60A5FA.toInt()
         LogTone.Kotlin -> 0xFF5EEAD4.toInt()
         LogTone.Shizuku -> 0xFFC084FC.toInt()
+        LogTone.TimerRoot -> 0xFF7DD3FC.toInt()
         LogTone.Default -> -1
     }
 

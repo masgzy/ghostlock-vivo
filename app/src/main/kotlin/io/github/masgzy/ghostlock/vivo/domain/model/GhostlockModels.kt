@@ -123,7 +123,7 @@ data class KernelSnapshot(
 
 enum class ShizukuStatus { NOT_REQUIRED, NOT_RUNNING, PERMISSION_REQUIRED, READY }
 
-enum class LogTone { Default, Error, Success, Warning, Progress, Kotlin, Shizuku }
+enum class LogTone { Default, Error, Success, Warning, Progress, Kotlin, Shizuku, TimerRoot }
 
 data class LogEntry(val text: String, val tone: LogTone)
 

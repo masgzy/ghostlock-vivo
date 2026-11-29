@@ -4203,6 +4203,13 @@ int main(int argc, char **argv)
                 }
                 if (mod_ok)
                     break;
+                /* Heartbeat: this wait is the one phase that can legally run
+                 * for tens of seconds, and the app-side log relay used to
+                 * show nothing at all for it ("98260 progress invisible").
+                 * One line every 5 s keeps the stage observable. */
+                if (i && i % 25 == 0)
+                    logf("[*] waiting for the kernelsu module (%d s)\n",
+                         i / 5);
                 usleep(200000);
             }
             if (!mod_ok)
