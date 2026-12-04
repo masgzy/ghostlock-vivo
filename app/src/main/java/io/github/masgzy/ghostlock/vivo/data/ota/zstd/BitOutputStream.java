@@ -25,7 +25,6 @@
 package io.github.masgzy.ghostlock.vivo.data.ota.zstd;
 
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_LONG;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.UNSAFE;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkArgument;
 
 class BitOutputStream
@@ -76,7 +75,7 @@ class BitOutputStream
     {
         int bytes = bitCount >>> 3;
 
-        UNSAFE.putLong(outputBase, currentAddress, container);
+        Mem.putLong(outputBase, currentAddress, container);
         currentAddress += bytes;
 
         if (currentAddress > outputLimit) {

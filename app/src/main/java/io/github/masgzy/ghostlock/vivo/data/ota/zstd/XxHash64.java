@@ -28,11 +28,10 @@ import java.io.IOException;
 import java.io.InputStream;
 
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_LONG;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.UNSAFE;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkPositionIndexes;
 import static java.lang.Long.rotateLeft;
 import static java.lang.Math.min;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.BYTE_ARRAY_BASE_OFFSET;
+import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Mem.BYTE_ARRAY_BASE_OFFSET;
 
 // forked from https://github.com/airlift/slice
 final class XxHash64
@@ -116,7 +115,7 @@ final class XxHash64
         if (bufferSize > 0) {
             int available = min(32 - bufferSize, length);
 
-            UNSAFE.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
+            Mem.copyMemory(base, address, buffer, BUFFER_ADDRESS + bufferSize, available);
 
             bufferSize += available;
             address += available;
@@ -135,7 +134,7 @@ final class XxHash64
         }
 
         if (length > 0) {
-            UNSAFE.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
+            Mem.copyMemory(base, address, buffer, BUFFER_ADDRESS, length);
             bufferSize = length;
         }
     }
@@ -144,10 +143,10 @@ final class XxHash64
     {
         int remaining = length;
         while (remaining >= 32) {
-            v1 = mix(v1, UNSAFE.getLong(base, address));
-            v2 = mix(v2, UNSAFE.getLong(base, address + 8));
-            v3 = mix(v3, UNSAFE.getLong(base, address + 16));
-            v4 = mix(v4, UNSAFE.getLong(base, address + 24));
+            v1 = mix(v1, Mem.getLong(base, address));
+            v2 = mix(v2, Mem.getLong(base, address + 8));
+            v3 = mix(v3, Mem.getLong(base, address + 16));
+            v4 = mix(v4, Mem.getLong(base, address + 24));
 
             address += 32;
             remaining -= 32;
@@ -210,17 +209,17 @@ final class XxHash64
     private static long updateTail(long hash, Object base, long address, int index, int length)
     {
         while (index <= length - 8) {
-            hash = updateTail(hash, UNSAFE.getLong(base, address + index));
+            hash = updateTail(hash, Mem.getLong(base, address + index));
             index += 8;
         }
 
         if (index <= length - 4) {
-            hash = updateTail(hash, UNSAFE.getInt(base, address + index));
+            hash = updateTail(hash, Mem.getInt(base, address + index));
             index += 4;
         }
 
         while (index < length) {
-            hash = updateTail(hash, UNSAFE.getByte(base, address + index));
+            hash = updateTail(hash, Mem.getByte(base, address + index));
             index++;
         }
 
@@ -238,10 +237,10 @@ final class XxHash64
 
         int remaining = length;
         while (remaining >= 32) {
-            v1 = mix(v1, UNSAFE.getLong(base, address));
-            v2 = mix(v2, UNSAFE.getLong(base, address + 8));
-            v3 = mix(v3, UNSAFE.getLong(base, address + 16));
-            v4 = mix(v4, UNSAFE.getLong(base, address + 24));
+            v1 = mix(v1, Mem.getLong(base, address));
+            v2 = mix(v2, Mem.getLong(base, address + 8));
+            v3 = mix(v3, Mem.getLong(base, address + 16));
+            v4 = mix(v4, Mem.getLong(base, address + 24));
 
             address += 32;
             remaining -= 32;

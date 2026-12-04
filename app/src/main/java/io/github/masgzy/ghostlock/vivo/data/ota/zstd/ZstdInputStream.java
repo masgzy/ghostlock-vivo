@@ -32,7 +32,7 @@ import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkPositionIn
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkState;
 import static java.lang.Math.max;
 import static java.util.Objects.requireNonNull;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.BYTE_ARRAY_BASE_OFFSET;
+import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Mem.BYTE_ARRAY_BASE_OFFSET;
 
 public class ZstdInputStream
         extends InputStream

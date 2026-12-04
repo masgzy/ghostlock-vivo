@@ -41,3 +41,43 @@ upstream code, unmodified. Package renamed to
 `io.github.masgzy.ghostlock.vivo.data.ota.zstd` so it cannot collide with the
 test-scoped aircompressor artifact that still provides the zstd *compressor*
 used to build unit-test fixtures.
+
+## Patch layer 2: no Unsafe at all (`Mem`)
+
+The first layer fixed the `NoSuchFieldError`, but the decoder still drove
+every load and store through `sun.misc.Unsafe` raw accessors — and the vivo
+target's ART build carries no `copyMemory(Object, long, Object, long, long)`
+either. The first REPLACE_ZSTD operation of a remote OTA parse then died
+mid-download with
+
+```
+No virtual method copyMemory(Ljava/lang/Object;JLjava/lang/Object;JJ)V
+in class Lsun/misc/Unsafe; or its super classes
+```
+
+Layer 2 removes the Unsafe dependency entirely:
+
+- `UnsafeUtil.java` (and its `IncompatibleJvmException`) are deleted.
+- A new `Mem.java` provides every primitive the decoder used —
+  `getByte/putByte/getShort/putShort/getInt/putInt/getLong/putLong/
+  copyMemory` — as plain `byte[]` indexing, with multi-byte values assembled
+  little-endian explicitly (no alignment or platform-endianness
+  assumption inherited).
+- `Mem.BYTE_ARRAY_BASE_OFFSET` is pinned to **zero**, so every upstream
+  address becomes a plain 0-based array index and all address arithmetic
+  carries over unchanged; `ARRAY_BYTE_BASE_OFFSET` is aliased to it.
+- Every `UNSAFE.xxx(...)` call site becomes `Mem.xxx(...)` via a mechanical
+  `\bUNSAFE\.` -> `Mem.` rewrite; no call-site logic changed.
+
+Out-of-bounds safety: the decoder only issues multi-byte accesses inside its
+documented slack (the literals buffer is allocated with `MAX_BLOCK_SIZE + 8`,
+and wild copies stop 8 bytes short of the window limit), which was verified
+line by line for both patch layers — a well-formed or detected-corrupt
+stream can never index past the array.
+
+Coverage: `app/src/test/kotlin/.../data/ota/VendoredZstdTest.kt` cross-checks
+the decoder against two oracles — reference frames produced by libzstd via
+python-zstandard (levels 1–19, content-checksum frames, >64 KiB long-window
+matches, RLE-heavy, multi-block, concatenated and empty frames, 8/31/32/33-byte
+edge sizes), and frames compressed by the stock aircompressor compressor kept
+on the test classpath.

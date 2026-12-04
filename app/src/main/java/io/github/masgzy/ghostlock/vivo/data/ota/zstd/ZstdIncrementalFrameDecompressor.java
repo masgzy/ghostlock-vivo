@@ -34,7 +34,6 @@ import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.RAW_BLOCK;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.RLE_BLOCK;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_BLOCK_HEADER;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_INT;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.UNSAFE;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkArgument;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.checkState;
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Util.fail;
@@ -48,7 +47,7 @@ import static java.lang.Math.max;
 import static java.lang.Math.min;
 import static java.lang.Math.toIntExact;
 import static java.lang.String.format;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.BYTE_ARRAY_BASE_OFFSET;
+import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Mem.BYTE_ARRAY_BASE_OFFSET;
 
 public class ZstdIncrementalFrameDecompressor
 {
@@ -193,13 +192,13 @@ public class ZstdIncrementalFrameDecompressor
                     return;
                 }
                 if (inputBufferSize >= SIZE_OF_INT) {
-                    blockHeader = UNSAFE.getInt(inputBase, input) & 0xFF_FFFF;
+                    blockHeader = Mem.getInt(inputBase, input) & 0xFF_FFFF;
                 }
                 else {
-                    blockHeader = UNSAFE.getByte(inputBase, input) & 0xFF |
-                            (UNSAFE.getByte(inputBase, input + 1) & 0xFF) << 8 |
-                            (UNSAFE.getByte(inputBase, input + 2) & 0xFF) << 16;
-                    int expected = UNSAFE.getInt(inputBase, input) & 0xFF_FFFF;
+                    blockHeader = Mem.getByte(inputBase, input) & 0xFF |
+                            (Mem.getByte(inputBase, input + 1) & 0xFF) << 8 |
+                            (Mem.getByte(inputBase, input + 2) & 0xFF) << 16;
+                    int expected = Mem.getInt(inputBase, input) & 0xFF_FFFF;
                     verify(blockHeader == expected, input, "oops");
                 }
                 input += SIZE_OF_BLOCK_HEADER;
@@ -268,7 +267,7 @@ public class ZstdIncrementalFrameDecompressor
                     }
 
                     // read checksum
-                    int checksum = UNSAFE.getInt(inputBase, input);
+                    int checksum = Mem.getInt(inputBase, input);
                     input += SIZE_OF_INT;
 
                     checkState(partialHash != null, "Partial hash not set");
@@ -360,7 +359,7 @@ public class ZstdIncrementalFrameDecompressor
     {
         verify(inputAddress < inputLimit, inputAddress, "Not enough input bytes");
 
-        int frameHeaderDescriptor = UNSAFE.getByte(inputBase, inputAddress) & 0xFF;
+        int frameHeaderDescriptor = Mem.getByte(inputBase, inputAddress) & 0xFF;
         boolean singleSegment = (frameHeaderDescriptor & 0b100000) != 0;
         int dictionaryDescriptor = frameHeaderDescriptor & 0b11;
         int contentSizeDescriptor = frameHeaderDescriptor >>> 6;

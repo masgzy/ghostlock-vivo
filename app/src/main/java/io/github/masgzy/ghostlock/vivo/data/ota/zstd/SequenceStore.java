@@ -25,8 +25,7 @@
 package io.github.masgzy.ghostlock.vivo.data.ota.zstd;
 
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_LONG;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.UNSAFE;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.BYTE_ARRAY_BASE_OFFSET;
+import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Mem.BYTE_ARRAY_BASE_OFFSET;
 
 class SequenceStore
 {
@@ -85,7 +84,7 @@ class SequenceStore
 
     public void appendLiterals(Object inputBase, long inputAddress, int inputSize)
     {
-        UNSAFE.copyMemory(inputBase, inputAddress, literalsBuffer, BYTE_ARRAY_BASE_OFFSET + literalsLength, inputSize);
+        Mem.copyMemory(inputBase, inputAddress, literalsBuffer, BYTE_ARRAY_BASE_OFFSET + literalsLength, inputSize);
         literalsLength += inputSize;
     }
 
@@ -95,7 +94,7 @@ class SequenceStore
         long output = BYTE_ARRAY_BASE_OFFSET + literalsLength;
         int copied = 0;
         do {
-            UNSAFE.putLong(literalsBuffer, output, UNSAFE.getLong(literalBase, input));
+            Mem.putLong(literalsBuffer, output, Mem.getLong(literalBase, input));
             input += SIZE_OF_LONG;
             output += SIZE_OF_LONG;
             copied += SIZE_OF_LONG;

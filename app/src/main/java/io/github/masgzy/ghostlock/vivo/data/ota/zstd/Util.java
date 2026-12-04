@@ -27,7 +27,6 @@ package io.github.masgzy.ghostlock.vivo.data.ota.zstd;
 import io.github.masgzy.ghostlock.vivo.data.ota.zstd.MalformedInputException;
 
 import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.Constants.SIZE_OF_SHORT;
-import static io.github.masgzy.ghostlock.vivo.data.ota.zstd.UnsafeUtil.UNSAFE;
 
 final class Util
 {
@@ -120,14 +119,14 @@ final class Util
 
     public static int get24BitLittleEndian(Object inputBase, long inputAddress)
     {
-        return (UNSAFE.getShort(inputBase, inputAddress) & 0xFFFF)
-                | ((UNSAFE.getByte(inputBase, inputAddress + SIZE_OF_SHORT) & 0xFF) << Short.SIZE);
+        return (Mem.getShort(inputBase, inputAddress) & 0xFFFF)
+                | ((Mem.getByte(inputBase, inputAddress + SIZE_OF_SHORT) & 0xFF) << Short.SIZE);
     }
 
     public static void put24BitLittleEndian(Object outputBase, long outputAddress, int value)
     {
-        UNSAFE.putShort(outputBase, outputAddress, (short) value);
-        UNSAFE.putByte(outputBase, outputAddress + SIZE_OF_SHORT, (byte) (value >>> Short.SIZE));
+        Mem.putShort(outputBase, outputAddress, (short) value);
+        Mem.putByte(outputBase, outputAddress + SIZE_OF_SHORT, (byte) (value >>> Short.SIZE));
     }
 
     // provides the minimum logSize to safely represent a distribution

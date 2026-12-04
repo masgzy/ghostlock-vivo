@@ -188,24 +188,6 @@ tasks.withType<Test>().configureEach {
     )
 }
 
-/* sun.misc.Unsafe is @hide: absent from android.jar (compile time) but
- * present on every ART runtime (core-oj). The vendored zstd decoder under
- * src/main/java/.../data/ota/zstd links against it, so javac gets this
- * compile-only stub — standard signatures, never packaged, never executed;
- * at runtime the platform class resolves. */
-val compileUnsafeStub = tasks.register<JavaCompile>("compileUnsafeStub") {
-    source = fileTree(layout.projectDirectory.dir("src/unsafeStub/java"))
-    classpath = files()
-    destinationDirectory = layout.buildDirectory.dir("unsafeStubClasses")
-    sourceCompatibility = "8"
-    targetCompatibility = "8"
-}
-val unsafeStubJar = tasks.register<Jar>("unsafeStubJar") {
-    from(compileUnsafeStub)
-    archiveFileName = "sun-misc-unsafe-stub.jar"
-    destinationDirectory = layout.buildDirectory.dir("unsafeStubJar")
-}
-
 tasks.named("preBuild") {
     dependsOn(generateBuildInfo)
 }
@@ -224,7 +206,6 @@ tasks.matching { task ->
 }
 
 dependencies {
-    compileOnly(files(unsafeStubJar))
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.foundation:foundation:1.12.1")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
