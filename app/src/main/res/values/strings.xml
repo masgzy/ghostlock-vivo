@@ -158,6 +158,12 @@
     <string name="timerroot_table_auto">Auto (match this device\'s kernel)</string>
     <string name="timerroot_table_auto_summary">Load the archive matching this device\'s kernel; keep the currently loaded table when nothing matches</string>
     <string name="timerroot_pick_failed">Failed to load the selected symbol table</string>
+    <string name="timerroot_quiet_title_cooling">Boot cooldown</string>
+    <string name="timerroot_quiet_title_quiet">Quiet window</string>
+    <string name="timerroot_quiet_title_late">Quiet window missed</string>
+    <string name="timerroot_quiet_body_cooling">Up %1$s — the system is still coming up; wait for the boot storm to settle before running the exploit</string>
+    <string name="timerroot_quiet_body_quiet">Up %1$s — background activity is at its lowest, the best moment to run the exploit</string>
+    <string name="timerroot_quiet_body_late">Up %1$s — apps and services have filled the background; reboot and run 2–15 minutes after boot for the best odds</string>
     <string name="timerroot_geometry_complete_badge">complete</string>
     <string name="timerroot_geometry_partial_badge">partial</string>
     <string name="timerroot_edit_no_table">Load an ic-syms configuration first</string>

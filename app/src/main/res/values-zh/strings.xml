@@ -158,6 +158,12 @@
     <string name="timerroot_table_auto">自动（按本机内核匹配）</string>
     <string name="timerroot_table_auto_summary">加载与本机内核一致的存档；没有匹配时保持当前已加载的表</string>
     <string name="timerroot_pick_failed">加载所选符号表失败</string>
+    <string name="timerroot_quiet_title_cooling">开机冷却中</string>
+    <string name="timerroot_quiet_title_quiet">安静窗口</string>
+    <string name="timerroot_quiet_title_late">已错过安静窗口</string>
+    <string name="timerroot_quiet_body_cooling">已开机 %1$s — 系统仍在启动，等启动风暴过去后再执行</string>
+    <string name="timerroot_quiet_body_quiet">已开机 %1$s — 后台活动最少，是执行的最佳时机</string>
+    <string name="timerroot_quiet_body_late">已开机 %1$s — 后台应用已活跃；建议重启并在开机 2–15 分钟内执行</string>
     <string name="timerroot_geometry_complete_badge">完整</string>
     <string name="timerroot_geometry_partial_badge">不完整</string>
     <string name="timerroot_edit_no_table">请先加载一个 ic-syms 配置</string>

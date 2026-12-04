@@ -33,6 +33,48 @@ data class TimerRootArchivedTable(
     val fileName: String,
 )
 
+/**
+ * The quiet-window model behind the 98260 boot cooldown notice.
+ *
+ * The TimerRoot chain matches a freshly forked child's cred allocation
+ * against the tracefs kmem_cache_alloc stream; right after boot almost
+ * nothing else allocates creds, so the stream is clean and the match is
+ * stable. Two minutes in, the boot storm has settled enough for Shizuku
+ * and the manager to be up; well past 15 minutes, background apps have
+ * started forking again and the odds drop — the advice becomes "reboot
+ * and run early".
+ */
+object QuietWindow {
+
+    /** Boot storm still in flight: system services are still coming up. */
+    const val BOOT_COOLDOWN_MS: Long = 2 * 60_000
+
+    /** End of the quiet window: background forking has picked back up. */
+    const val WINDOW_MS: Long = 15 * 60_000
+
+    /** Phase of the quiet window a given uptime falls into. */
+    enum class Phase { COOLING, QUIET, LATE }
+
+    fun phase(uptimeMs: Long): Phase = when {
+        uptimeMs < BOOT_COOLDOWN_MS -> Phase.COOLING
+        uptimeMs < WINDOW_MS -> Phase.QUIET
+        else -> Phase.LATE
+    }
+
+    /** 45 s / 8 min 32 s / 1 h 23 min, locale-neutral words excluded. */
+    fun formatUptime(uptimeMs: Long): String {
+        val totalSeconds = uptimeMs / 1000
+        val hours = totalSeconds / 3600
+        val minutes = (totalSeconds % 3600) / 60
+        val seconds = totalSeconds % 60
+        return when {
+            hours > 0 -> "%d h %02d min".format(hours, minutes)
+            minutes > 0 -> "%d min %02d s".format(minutes, seconds)
+            else -> "%d s".format(seconds)
+        }
+    }
+}
+
 /** TimerRoot chain status shown by the config screen. */
 data class TimerRootState(
     val chain: ExploitChain = ExploitChain.GHOSTLOCK,

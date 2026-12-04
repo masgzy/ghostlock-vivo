@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
@@ -18,6 +20,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.masgzy.ghostlock.vivo.R
+import kotlinx.coroutines.delay
+import io.github.masgzy.ghostlock.vivo.domain.model.QuietWindow
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootBinarySource
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -99,6 +103,11 @@ internal fun TimerRootConfigScreen(
                         stringResource(R.string.timerroot_syms_missing)
                     },
                 )
+            }
+
+            /* ---- 开机冷却 / 安静窗口提示 ------------------------- */
+            item(key = "quiet-window") {
+                TimerRootQuietWindowBanner()
             }
 
             item(key = "load") {
@@ -207,6 +216,41 @@ internal fun TimerRootConfigScreen(
             }
         }
     }
+}
+
+/**
+ * Boot cooldown / quiet window notice for the 98260 chain. The exploit
+ * matches a forked child's cred allocation against the tracefs
+ * kmem_cache_alloc stream, which is only clean while the system is quiet:
+ * right after boot almost nothing forks. The banner walks the user through
+ * the three phases — settling (0–2 min), the quiet window (2–15 min) and
+ * past it (reboot advice) — refreshing its uptime every second while
+ * visible.
+ */
+@Composable
+internal fun TimerRootQuietWindowBanner() {
+    val uptimeMs by produceState(initialValue = android.os.SystemClock.elapsedRealtime()) {
+        while (true) {
+            value = android.os.SystemClock.elapsedRealtime()
+            delay(1_000)
+        }
+    }
+    val phase = QuietWindow.phase(uptimeMs)
+    val titleRes = when (phase) {
+        QuietWindow.Phase.COOLING -> R.string.timerroot_quiet_title_cooling
+        QuietWindow.Phase.QUIET -> R.string.timerroot_quiet_title_quiet
+        QuietWindow.Phase.LATE -> R.string.timerroot_quiet_title_late
+    }
+    val bodyRes = when (phase) {
+        QuietWindow.Phase.COOLING -> R.string.timerroot_quiet_body_cooling
+        QuietWindow.Phase.QUIET -> R.string.timerroot_quiet_body_quiet
+        QuietWindow.Phase.LATE -> R.string.timerroot_quiet_body_late
+    }
+    ProfileHintBanner(
+        title = stringResource(titleRes),
+        text = stringResource(bodyRes, QuietWindow.formatUptime(uptimeMs)),
+        warning = phase == QuietWindow.Phase.LATE,
+    )
 }
 
 /**

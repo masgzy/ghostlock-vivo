@@ -12,6 +12,7 @@ import io.github.masgzy.ghostlock.vivo.domain.model.KernelSnapshot
 import io.github.masgzy.ghostlock.vivo.domain.model.LogTone
 import io.github.masgzy.ghostlock.vivo.domain.model.OffsetImportResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
+import io.github.masgzy.ghostlock.vivo.domain.model.QuietWindow
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileConfig
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileFieldNode
 import io.github.masgzy.ghostlock.vivo.domain.model.ShizukuStatus
@@ -1301,6 +1302,16 @@ class GhostlockViewModel(
         if (!beginOperation()) return
         send(GhostlockEffect.KeepScreenAwake(true))
         appendLog("==== start TimerRoot (CVE-2026-98260) ====")
+        /* The chain wants a quiet system: the boot-cooldown phase tells the
+         * user right in the log whether this run had good odds. */
+        val uptimeMs = android.os.SystemClock.elapsedRealtime()
+        appendLog(
+            "uptime: ${QuietWindow.formatUptime(uptimeMs)} (" + when (QuietWindow.phase(uptimeMs)) {
+                QuietWindow.Phase.COOLING -> "boot cooldown, system still settling"
+                QuietWindow.Phase.QUIET -> "quiet window, best odds"
+                QuietWindow.Phase.LATE -> "past quiet window, consider rebooting"
+            } + ")",
+        )
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val logTail = StringBuilder()
