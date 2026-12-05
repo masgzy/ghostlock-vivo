@@ -106,7 +106,7 @@ internal class AndroidProfileConfigController(
 
         requireNonZero(*RouteCommonRequired.toTypedArray())
         val major = value("kernel_major")
-        if (major != 5L && major != 6L) invalid += "kernel_major"
+        if (major !in 4L..6L) invalid += "kernel_major"
 
         val copySize = value("cred.copy_size")
         if (copySize == null || copySize == 0L) invalid += "cred.copy_size"

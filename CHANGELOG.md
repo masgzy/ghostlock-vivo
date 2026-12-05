@@ -28,6 +28,18 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
   - 两个原语均为信息泄漏（无提权终态），当前作为调试模式诊断与后续 backend
     的 KASLR oracle 储备；Gradle 任务 `buildPerfProbeNative` /
     `buildWacomProbeNative` 随 APK 打包（jniLibs 静态 PIE 惯例）。
+- **4.19 vivo/iQOO 适配（首个 4.x 内置 profile，实验性）**：新增
+  `4.19.152-perf+.conf`——iQOO Neo5 活力版（PD2118C / V2118A，SM8250，
+  PD2118_A_9.5.3）。全部偏移取自该固件 boot.img kallsyms 与逐指令反汇编
+  （ghostlock-pd2118c-4.19.152 Apache-2.0 与 ghostlock-root5-pd2118c
+  AGPL-3.0 两个独立移植交叉验证）：vivo 剥离 init_task 符号后由
+  init_thread_union 锚点推导；init_cred 由镜像内形状特征扫描且两仓一致；
+  cred/comm/tasks 有四处反汇编互证。select_stack 路由（waiter_shift=0）、
+  kernelsnitch mm_struct_sz=0x3c0、cred 模板按 4.19 布局（caps@0x28、
+  CAP_FULL_SET=0x3fffffffff、ref_count=0——init_cred 引用为静态对象且
+  select_stack 的 W2 直接写 &init_cred 指针，页内拷贝不被消费）。
+  kernel_major 校验放宽为 4..6（ProfileMerger + 配置控制器）。未做真机
+  端到端验证，表内注明 vr.ko 家族常量未实测与换固件重推的要求。
 - **评估后未集成的 woshigenm CVE**（依赖超出无特权 App 能力的研究夹具）：
   CVE-2026-97555（cifs DACL 堆溢出：需 cifsacl 挂载 = CAP_SYS_ADMIN 与攻击者
   SMB 服务器）、CVE-2026-89633（cifs SMB1 coalesce_t2：同需恶意 SMB1 服务器，
