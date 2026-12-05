@@ -74,3 +74,6 @@ Licensed under [Apache License 2.0](LICENSE). Based on:
 - [NebuSec/CyberMeowfia](https://github.com/NebuSec/CyberMeowfia)
 - [JoinChang/ghostlock-oneplus](https://github.com/JoinChang/ghostlock-oneplus)
 - [x-spy/CVE-2026-43499-popsicle](https://github.com/x-spy/CVE-2026-43499-popsicle)
+- [woshigenm/CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937) (MIT) - perf kernel callchain permission bypass (KASLR leak primitive), vendored under `third_party/cve98937` for the debug-mode probes
+- [woshigenm/CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499) (MIT) - wacom ToolSerial OOB read (KASLR slide + uhid heap base), vendored under `third_party/cve98499` for the debug-mode probes
+- Thanks to [woshigenm](https://github.com/woshigenm) - original analysis and PoC author of both leak primitives

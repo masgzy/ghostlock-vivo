@@ -9,6 +9,8 @@ app/build/
 libghostlock.so
 libextract.so
 libtimerroot.so
+libperfprobe.so
+libwacomprobe.so
 build/
 /.build/
 .DS_Store

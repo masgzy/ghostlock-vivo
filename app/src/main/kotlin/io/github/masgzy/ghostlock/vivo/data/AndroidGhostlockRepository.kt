@@ -309,6 +309,19 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         }
     }
 
+    override suspend fun runDebugBinaryProbe(
+        binary: String,
+        useShizuku: Boolean,
+        onLog: (String) -> Unit,
+    ): Int? = withContext(Dispatchers.IO) {
+        val path = File(appContext.applicationInfo.nativeLibraryDir, binary).absolutePath
+        if (useShizuku) {
+            shizukuRunner.runProbeBinary(path, onLog)
+        } else {
+            runLocalProbe(path, onLog)
+        }
+    }
+
     /** App-user probe execution (debug mode, Shizuku off): a plain `sh -c`. */
     private fun runLocalProbe(command: String, onLog: (String) -> Unit): Int {
         return try {

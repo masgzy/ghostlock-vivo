@@ -184,28 +184,31 @@ class GhostlockViewModel(
         DebugProbe("timers", R.string.debug_probe_timers, R.string.debug_probe_group_98260, R.string.debug_probe_timers_cmd),
         DebugProbe("perf_open", R.string.debug_probe_perf_open, R.string.debug_probe_group_leak, R.string.debug_probe_perf_open_cmd),
         DebugProbe("uhid", R.string.debug_probe_uhid, R.string.debug_probe_group_leak, R.string.debug_probe_uhid_cmd),
+        /* Vendored woshigenm PoC binaries (MIT): the 98937 perf callchain
+         * KASLR leak and the 98499 wacom ToolSerial OOB read. */
+        DebugProbe("perf98937", R.string.debug_probe_98937_title, R.string.debug_probe_group_leak, binary = "libperfprobe.so"),
+        DebugProbe("wacom98499", R.string.debug_probe_98499_title, R.string.debug_probe_group_leak, binary = "libwacomprobe.so"),
     )
 
     fun onRunDebugProbe(id: String) {
         val probe = state.value.debugProbes.firstOrNull { it.id == id } ?: return
         val useShizuku = state.value.debugShellAuthShizuku
-        /* The catalog carries the command as a string resource; resolve it
-         * once here so the runner gets the literal shell line. */
-        val command = appContext.getString(probe.commandRes)
+        /* Shell probes carry the command as a string resource; binary probes
+         * carry the packaged jniLib name instead. */
+        val command = probe.binary ?: appContext.getString(probe.commandRes)
         mutableState.update {
             it.copy(
                 debugProbeStates = it.debugProbeStates + (id to DebugProbeResult(running = true)),
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val output = StringBuilder()
-            val exit = repository.runDebugProbe(command, useShizuku) { line ->
-                synchronized(output) { output.appendLine(line) }
-                mutableState.update { s ->
-                    val current = s.debugProbeStates[id] ?: DebugProbeResult(running = true)
-                    s.copy(
-                        debugProbeStates = s.debugProbeStates + (id to current.copy(output = synchronized(output) { output.toString() })),
-                    )
+            val exit = if (probe.binary != null) {
+                repository.runDebugBinaryProbe(probe.binary, useShizuku) { line ->
+                    appendProbeOutput(id, line)
+                }
+            } else {
+                repository.runDebugProbe(command, useShizuku) { line ->
+                    appendProbeOutput(id, line)
                 }
             }
             if (exit == null && useShizuku) {
@@ -225,6 +228,16 @@ class GhostlockViewModel(
                     debugProbeStates = s.debugProbeStates + (id to current.copy(running = false, exitCode = exit)),
                 )
             }
+        }
+    }
+
+    /** Streams one probe output line into the probe's captured output. */
+    private fun appendProbeOutput(id: String, line: String) {
+        mutableState.update { s ->
+            val current = s.debugProbeStates[id] ?: DebugProbeResult(running = true)
+            s.copy(
+                debugProbeStates = s.debugProbeStates + (id to current.copy(output = current.output + line + "\n")),
+            )
         }
     }
 

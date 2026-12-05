@@ -222,3 +222,76 @@ tasks.register<Copy>("prepareTimerRootJniLibs") {
         check(code == 0) { "llvm-strip failed with $code" }
     }
 }
+
+// Vendored CVE-2026-98937 probe (third_party/cve98937, woshigenm, MIT): the
+// perf callchain permission-bypass KASLR leak as a standalone static PIE,
+// packaged like the TimerRoot core so the debug screen can exec it (app user
+// or shell via Shizuku).
+tasks.register<Exec>("buildPerfProbeNative") {
+    description = "Build the vendored CVE-2026-98937 probe (libperfprobe.so)"
+    workingDir(rootProject.file("third_party/cve98937"))
+    commandLine(
+        "sh", "build.sh",
+        rootProject.file("build/native/libperfprobe.so").absolutePath,
+    )
+    environment("CC", extractNdkTools().clang)
+    environment("ANDROID_NDK_HOME", resolveNdkDir())
+    inputs.files(
+        fileTree("third_party/cve98937") { include("*.c", "*.h", "build.sh") },
+    )
+    outputs.file(file("build/native/libperfprobe.so"))
+}
+
+tasks.register<Copy>("preparePerfProbeJniLibs") {
+    description = "preparePerfProbeJniLibs"
+    dependsOn("buildPerfProbeNative")
+    from("build/native/libperfprobe.so")
+    into("app/src/main/jniLibs/arm64-v8a")
+    rename { "libperfprobe.so" }
+    val stripPath = File(extractNdkTools().clang)
+        .resolveSibling("llvm-strip").absolutePath
+    val packagedPath = File(rootDir, "app/src/main/jniLibs/arm64-v8a/libperfprobe.so").absolutePath
+    doLast {
+        val code = ProcessBuilder(stripPath, "--strip-all", packagedPath)
+            .inheritIO()
+            .start()
+            .waitFor()
+        check(code == 0) { "llvm-strip failed with $code" }
+    }
+}
+
+// Vendored CVE-2026-98499 probe (third_party/cve98499, woshigenm, MIT): the
+// wacom ToolSerial OOB-read leak (KASLR slide + uhid heap base) as a
+// standalone static PIE; needs a writable /dev/uhid (usually the shell user).
+tasks.register<Exec>("buildWacomProbeNative") {
+    description = "Build the vendored CVE-2026-98499 probe (libwacomprobe.so)"
+    workingDir(rootProject.file("third_party/cve98499"))
+    commandLine(
+        "sh", "build.sh",
+        rootProject.file("build/native/libwacomprobe.so").absolutePath,
+    )
+    environment("CC", extractNdkTools().clang)
+    environment("ANDROID_NDK_HOME", resolveNdkDir())
+    inputs.files(
+        fileTree("third_party/cve98499") { include("*.c", "*.h", "build.sh") },
+    )
+    outputs.file(file("build/native/libwacomprobe.so"))
+}
+
+tasks.register<Copy>("prepareWacomProbeJniLibs") {
+    description = "prepareWacomProbeJniLibs"
+    dependsOn("buildWacomProbeNative")
+    from("build/native/libwacomprobe.so")
+    into("app/src/main/jniLibs/arm64-v8a")
+    rename { "libwacomprobe.so" }
+    val stripPath = File(extractNdkTools().clang)
+        .resolveSibling("llvm-strip").absolutePath
+    val packagedPath = File(rootDir, "app/src/main/jniLibs/arm64-v8a/libwacomprobe.so").absolutePath
+    doLast {
+        val code = ProcessBuilder(stripPath, "--strip-all", packagedPath)
+            .inheritIO()
+            .start()
+            .waitFor()
+        check(code == 0) { "llvm-strip failed with $code" }
+    }
+}

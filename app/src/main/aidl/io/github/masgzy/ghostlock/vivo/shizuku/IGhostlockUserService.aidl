@@ -22,4 +22,8 @@ interface IGhostlockUserService {
      * and streams its stdout/stderr through the callback. Exit code arrives
      * via onComplete. */
     void runProbe(String command, IGhostlockCallback callback) = 7;
+    /* Debug-mode probe execution of a vendored PoC binary: stages the file
+     * (world-readable apk lib) into the shell work dir with the exec bit and
+     * runs it. Exit code arrives via onComplete. */
+    void runProbeBinary(String path, IGhostlockCallback callback) = 8;
 }

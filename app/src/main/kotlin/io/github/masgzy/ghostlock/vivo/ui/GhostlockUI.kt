@@ -235,13 +235,17 @@ data class GhostlockUiState(
 
 enum class DialogType { NONE, LIST, INPUT, CONFIRM, NOTICE, VENDOR_BOOT }
 
-/** One built-in debug-mode probe: a fixed (non-customizable) shell command
- * with its display title and catalog group. */
+/**
+ * One built-in debug-mode probe. Shell probes carry [commandRes]; vendored
+ * PoC binary probes carry [binary] (the packaged jniLib name) instead.
+ */
 data class DebugProbe(
     val id: String,
     val titleRes: Int,
     val groupRes: Int,
-    val commandRes: Int,
+    val commandRes: Int = 0,
+    /** Packaged jniLib name of a vendored PoC probe (null = shell command). */
+    val binary: String? = null,
 )
 
 /** Last outcome of one debug probe: streaming while running, then the

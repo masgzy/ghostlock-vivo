@@ -142,6 +142,9 @@ CI（GitHub Actions）在每次 push / PR 时构建 APK、三平台提取器并�
 - [JoinChang/ghostlock-oneplus](https://github.com/JoinChang/ghostlock-oneplus)
 - [x-spy/CVE-2026-43499-popsicle](https://github.com/x-spy/CVE-2026-43499-popsicle)
 - [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)（GPL-3.0，酷安 @散花神木）——CVE-2026-98260 利用与 ic-syms 契约
+- [woshigenm/CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937)（MIT）——perf 内核调用栈权限绕过（KASLR 泄漏原语），vendored 于 `third_party/cve98937` 供调试模式探测
+- [woshigenm/CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499)（MIT）——wacom ToolSerial 越界读（KASLR slide + uhid 堆基址泄漏原语），vendored 于 `third_party/cve98499` 供调试模式探测
+- 致谢 [woshigenm](https://github.com/woshigenm)——上述两个泄漏原语的原始分析与 PoC 作者
 - [xxTurborocketxx/TimerRoot](https://github.com/xxTurborrocketxx/TimerRoot)——TimerRoot 前端交互参考
 - [hmascs](https://github.com/hmascs)——vivo vr.ko 中和研究（PR #257 vendor_boot 探测）与 [KSuRoot](https://github.com/hmascs/KSuRoot)
 - [DONGDERS/Ghostlock-vr](https://github.com/DONGDERS/Ghostlock-vr)——W1c 中和与反汇编推导

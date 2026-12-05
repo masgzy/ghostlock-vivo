@@ -48,6 +48,19 @@ interface GhostlockRepository {
         onLog: (String) -> Unit,
     ): Int?
 
+    /**
+     * Runs one vendored PoC probe binary ([binary] = packaged jniLib name,
+     * e.g. libperfprobe.so) with the chosen authorization. The app-user path
+     * execs the extracted lib directly; the Shizuku path stages it into the
+     * shell work dir first. Returns the exit code, or null when the
+     * authorization path is unavailable.
+     */
+    suspend fun runDebugBinaryProbe(
+        binary: String,
+        useShizuku: Boolean,
+        onLog: (String) -> Unit,
+    ): Int?
+
     fun setShizukuEnabled(enabled: Boolean)
 
     /** User-chosen manager package, or null for auto-detect. */

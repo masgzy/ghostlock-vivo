@@ -415,4 +415,7 @@
     <string name="debug_probe_timers_cmd">ls -l /data/local/tmp/t98260 2>&amp;1; echo ---; ls -l /data/local/tmp/ic-syms.txt 2>&amp;1</string>
     <string name="shizuku_status_unauthorized">Shizuku not authorized</string>
     <string name="shizuku_required_summary">This kernel\'s escalation needs Shizuku: the chain must run in the shell domain. Tap the status card to start Shizuku and grant this app access.</string>
+    <string name="debug_probe_98937_title">CVE-2026-98937 perf callchain leak probe (woshigenm PoC)</string>
+    <string name="debug_probe_98499_title">CVE-2026-98499 wacom OOB read probe (needs writable /dev/uhid, usually shell only)</string>
+    <string name="debug_probe_vendored_binary">vendored PoC binary</string>
 </resources>

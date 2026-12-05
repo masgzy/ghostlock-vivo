@@ -6,6 +6,7 @@ import androidx.annotation.Keep
 import io.github.masgzy.ghostlock.vivo.data.ManagerScanner
 import io.github.masgzy.ghostlock.vivo.data.NativeProfileDocument
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
@@ -302,6 +303,41 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                 callback.onComplete(exitCode)
             }
         }, "ghostlock-probe").start()
+    }
+
+    /**
+     * Debug-mode probe execution of a vendored PoC binary: the apk lib dir is
+     * world-readable but its SELinux label is not meant for direct shell exec,
+     * so the file is staged into the shell work dir (copy + exec bit) first —
+     * the same placement the TimerRoot staging uses.
+     */
+    override fun runProbeBinary(path: String, callback: IGhostlockCallback) {
+        Thread({
+            var exitCode = -1
+            var staged: File? = null
+            try {
+                val work = timerRootWorkDir()
+                val target = File(work, File(path).name)
+                staged = target
+                FileInputStream(path).use { input ->
+                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                }
+                target.setReadable(true, false)
+                target.setExecutable(true, false)
+                val process = ProcessBuilder(target.absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach(callback::onLog)
+                }
+                exitCode = process.waitFor()
+            } catch (error: Exception) {
+                callback.onLog("probe error: ${error.message}")
+            } finally {
+                staged?.delete()
+                callback.onComplete(exitCode)
+            }
+        }, "ghostlock-probe-bin").start()
     }
 
     override fun destroy() {

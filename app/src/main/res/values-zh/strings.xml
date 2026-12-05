@@ -415,4 +415,7 @@
     <string name="debug_probe_timers_cmd">ls -l /data/local/tmp/t98260 2>&amp;1; echo ---; ls -l /data/local/tmp/ic-syms.txt 2>&amp;1</string>
     <string name="shizuku_status_unauthorized">Shizuku 未授权</string>
     <string name="shizuku_required_summary">本内核的提权需要 Shizuku：利用链要在 shell 域执行，请点击状态卡启动 Shizuku 并授权本应用</string>
+    <string name="debug_probe_98937_title">CVE-2026-98937 perf 调用栈泄漏探测（woshigenm PoC）</string>
+    <string name="debug_probe_98499_title">CVE-2026-98499 wacom OOB 读探测（需 /dev/uhid 可写，通常仅 shell 可用）</string>
+    <string name="debug_probe_vendored_binary">内置 PoC 二进制</string>
 </resources>

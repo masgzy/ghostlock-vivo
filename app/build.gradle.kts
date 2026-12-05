@@ -203,6 +203,8 @@ tasks.matching { task ->
     dependsOn(rootProject.tasks.named("prepareGhostlockJniLibs"))
     dependsOn(rootProject.tasks.named("prepareGhostlockExtractJniLibs"))
     dependsOn(rootProject.tasks.named("prepareTimerRootJniLibs"))
+    dependsOn(rootProject.tasks.named("preparePerfProbeJniLibs"))
+    dependsOn(rootProject.tasks.named("prepareWacomProbeJniLibs"))
 }
 
 dependencies {

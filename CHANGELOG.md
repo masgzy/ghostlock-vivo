@@ -6,6 +6,33 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-05 (第四轮：收尾 + woshigenm 泄漏原语)
+
+- **上轮收尾**：README 顶部风险提示（用户提供原文）；导入自定义 t98260 二进制前的
+  shell（uid 2000）安全确认弹窗（「仍然导入」红色按钮）；高级设置最底部新增
+  「关闭 vr.ko 绕过」开关（非 vivo/iQOO 设备兼容选项，原生 `--no-vr-guard` 短路
+  W1c/W2b，注明未经其他品牌测试）；关于页版本号连击 5 次解锁调试模式（仿
+  Android 开发者选项）；高级设置出现「调试模式」入口，内置固定探测命令集
+  （通用环境 / 43499 / 98260 / 泄漏原语四组，不支持自定义），授权方式可选
+  Shizuku（shell uid 2000）或应用自身用户；推荐 Shizuku 的内核在未开启
+  Shizuku 时状态卡由「受支持」改为「Shizuku 未授权」并说明提权需要 Shizuku。
+- **woshigenm 泄漏原语 vendored（MIT，致谢见 README）**：
+  - [CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937) perf 内核
+    调用栈权限绕过 → `third_party/cve98937`，构建为 `libperfprobe.so`
+    （静态 PIE），调试模式一键运行（应用用户或 Shizuku/shell，shell 为已验证
+    域）；输出内核调用栈帧，配合 vmlinux 可推 KASLR slide。
+  - [CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499) wacom
+    ToolSerial 越界读 → `third_party/cve98499`，构建为 `libwacomprobe.so`；
+    需要可写 /dev/uhid（通常仅 shell 用户具备）且 wacom 驱动可绑定，作为
+    Shizuku 路径的链组件诊断。
+  - 两个原语均为信息泄漏（无提权终态），当前作为调试模式诊断与后续 backend
+    的 KASLR oracle 储备；Gradle 任务 `buildPerfProbeNative` /
+    `buildWacomProbeNative` 随 APK 打包（jniLibs 静态 PIE 惯例）。
+- **评估后未集成的 woshigenm CVE**（依赖超出无特权 App 能力的研究夹具）：
+  CVE-2026-97555（cifs DACL 堆溢出：需 cifsacl 挂载 = CAP_SYS_ADMIN 与攻击者
+  SMB 服务器）、CVE-2026-89633（cifs SMB1 coalesce_t2：同需恶意 SMB1 服务器，
+  挂载需 CAP_SYS_ADMIN——普通 App 无此权限，作者仓库亦明示 privileged gate）。
+
 ### 2026-11-29 (第三轮真机反馈)
 
 - **「内置 998KB 失败、release 8MB 成功」之谜——二者是同一构建**：对 f62fc58 与

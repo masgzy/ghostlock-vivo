@@ -138,9 +138,12 @@ private fun DebugProbeCard(
                 color = MiuixTheme.colorScheme.onSurface,
             )
             /* The command itself is part of the diagnostics: show it verbatim
-             * so the output can be mapped to what ran. */
+             * so the output can be mapped to what ran. Binary probes show the
+             * vendored PoC package name instead of a shell line. */
             Text(
-                text = "$ " + stringResource(probe.commandRes),
+                text = probe.binary?.let { binary ->
+                    "\$ " + binary + " (" + stringResource(R.string.debug_probe_vendored_binary) + ")"
+                } ?: ("\$ " + stringResource(probe.commandRes)),
                 modifier = Modifier.padding(horizontal = 16.dp),
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
