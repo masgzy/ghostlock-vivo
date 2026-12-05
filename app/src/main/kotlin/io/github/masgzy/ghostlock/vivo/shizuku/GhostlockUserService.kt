@@ -279,6 +279,31 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         }
     }
 
+    /**
+     * Debug-mode probe: runs one fixed command with `sh -c` as the shell user
+     * and streams the merged stdout/stderr through the callback. Not gated by
+     * claimRun — probes are read-only diagnostics that must work even while
+     * an exploit owns the single-run slot.
+     */
+    override fun runProbe(command: String, callback: IGhostlockCallback) {
+        Thread({
+            var exitCode = -1
+            try {
+                val process = ProcessBuilder("sh", "-c", command)
+                    .redirectErrorStream(true)
+                    .start()
+                process.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach(callback::onLog)
+                }
+                exitCode = process.waitFor()
+            } catch (error: Exception) {
+                callback.onLog("probe error: ${error.message}")
+            } finally {
+                callback.onComplete(exitCode)
+            }
+        }, "ghostlock-probe").start()
+    }
+
     override fun destroy() {
         if (owner.get() == null) kotlin.system.exitProcess(0)
     }

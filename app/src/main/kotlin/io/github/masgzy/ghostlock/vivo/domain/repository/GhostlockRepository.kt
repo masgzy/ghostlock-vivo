@@ -20,6 +20,34 @@ interface GhostlockRepository {
     /** Skip the pre-attack KernelSU check and run the exploit as a test. */
     fun setForceAttackTest(enabled: Boolean)
 
+    /** 关闭 vr.ko 绕过（非 vivo/iQOO 设备的兼容开关，见高级设置）。 */
+    fun vrGuardDisabled(): Boolean
+
+    fun setVrGuardDisabled(enabled: Boolean)
+
+    /** 调试模式解锁状态（关于页版本号连击 5 次切换）。 */
+    fun debugModeUnlocked(): Boolean
+
+    fun setDebugModeUnlocked(unlocked: Boolean)
+
+    /** 调试命令授权方式：true = Shizuku（shell uid 2000），false = 应用用户。 */
+    fun debugShellAuthShizuku(): Boolean
+
+    fun setDebugShellAuthShizuku(useShizuku: Boolean)
+
+    /**
+     * Runs one fixed debug probe command with the chosen authorization:
+     * Shizuku (shell uid 2000) when [useShizuku] is set, otherwise the app's
+     * own user. Returns the exit code, or null when the authorization path
+     * is unavailable (Shizuku not running / not granted). Output streams via
+     * [onLog].
+     */
+    suspend fun runDebugProbe(
+        command: String,
+        useShizuku: Boolean,
+        onLog: (String) -> Unit,
+    ): Int?
+
     fun setShizukuEnabled(enabled: Boolean)
 
     /** User-chosen manager package, or null for auto-detect. */

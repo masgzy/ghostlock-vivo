@@ -18,4 +18,8 @@ interface IGhostlockUserService {
      * the shell-side file outlives the app-side one and used to win the
      * staging precedence forever. */
     void clearTimerRootBinary() = 6;
+    /* Debug-mode probe execution: runs one fixed command as shell (uid 2000)
+     * and streams its stdout/stderr through the callback. Exit code arrives
+     * via onComplete. */
+    void runProbe(String command, IGhostlockCallback callback) = 7;
 }

@@ -26,7 +26,10 @@ import io.github.masgzy.ghostlock.vivo.R
 class MainActivity : ComponentActivity() {
     private val viewModel by viewModels<GhostlockViewModel> {
         viewModelFactory {
-            initializer { GhostlockViewModel((application as GhostlockApplication).createRepository()) }
+            initializer {
+                val app = application as GhostlockApplication
+                GhostlockViewModel(app.createRepository(), app)
+            }
         }
     }
 
@@ -251,6 +254,17 @@ private fun GhostlockRoute(
             override fun onDebugExportLocationPick() = viewModel.onDebugExportLocationPick()
             override fun onDebugKernelLogChanged(enabled: Boolean) =
                 viewModel.onDebugKernelLogChanged(enabled)
+
+            override fun onOpenDebug() = viewModel.onOpenDebug()
+            override fun onCloseDebug() = viewModel.onCloseDebug()
+            override fun onVrGuardDisableChanged(enabled: Boolean) =
+                viewModel.onVrGuardDisableChanged(enabled)
+
+            override fun onDebugShellAuthChanged(useShizuku: Boolean) =
+                viewModel.onDebugShellAuthChanged(useShizuku)
+
+            override fun onRunDebugProbe(id: String) = viewModel.onRunDebugProbe(id)
+            override fun onAboutVersionTap() = viewModel.onAboutVersionTap()
 
             override fun onOpenParameters() = viewModel.onOpenParameters()
             override fun onCloseParameters() = viewModel.onCloseParameters()

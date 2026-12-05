@@ -262,6 +262,31 @@ internal fun AdvancedScreen(
                     )
                 }
             }
+            /* 调试模式: only after the About page version row was tapped five
+             * times (Android developer-options easter egg). */
+            if (state.debugModeUnlocked) {
+                item(key = "debug-mode") {
+                    Card {
+                        ArrowPreference(
+                            title = stringResource(R.string.debug_mode_title),
+                            summary = stringResource(R.string.debug_mode_entry_summary),
+                            onClick = actions::onOpenDebug,
+                        )
+                    }
+                }
+            }
+            /* 关闭 vr.ko 绕过: sits at the very bottom of the page — it is a
+             * compatibility escape hatch, not a recommended setting. */
+            item(key = "vr-guard-disable") {
+                Card {
+                    SwitchPreference(
+                        checked = state.vrGuardDisabled,
+                        onCheckedChange = actions::onVrGuardDisableChanged,
+                        title = stringResource(R.string.vr_guard_disable),
+                        summary = stringResource(R.string.vr_guard_disable_summary),
+                    )
+                }
+            }
         }
     }
 }

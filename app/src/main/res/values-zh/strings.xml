@@ -368,4 +368,51 @@
     <string name="vivo_vendor_boot_imported">vendor_boot.img 已导入，运行时将从它解析 vr.ko 偏移</string>
     <string name="vivo_vendor_boot_invalid">这个文件不是 vendor_boot 镜像（magic 与大小校验未通过）。请选择固件里的 vendor_boot.img —— boot.img 与 init_boot.img 是不同的分区，无法用来解析 vr.ko。</string>
     <string name="vivo_vendor_boot_cancel">取消</string>
+
+    <!-- 二进制导入确认 -->
+    <string name="binary_import_confirm_title">导入二进制文件</string>
+    <string name="binary_import_confirm_message">导入自定义二进制后，它将以 shell（uid 2000）用户运行。如果你不是从 GitHub 等可信渠道获取的文件，其中可能混有恶意代码，请在确认来源可信后再导入。</string>
+    <string name="binary_import_confirm_anyway">仍然导入</string>
+    <!-- vr.ko 绕过开关 -->
+    <string name="vr_guard_disable">关闭 vr.ko 绕过</string>
+    <string name="vr_guard_disable_summary">本应用内置 vr.ko 反检测中和（W1c 全局解除 + W2b 每任务标签清除）。非 vivo/iQOO 设备通常没有 vr.ko，运行时自动探测后跳过，一般无需手动关闭。仅在非 vivo/iQOO 设备上确认该步骤异常时再开启；此开关未经其他品牌设备测试，不保证有效。</string>
+    <!-- 调试模式 -->
+    <string name="debug_mode_title">调试模式</string>
+    <string name="debug_mode_entry_summary">运行内置探测命令，检查当前设备对漏洞链的支持条件</string>
+    <string name="debug_mode_unlocked">已开启开发者调试模式</string>
+    <string name="debug_mode_locked">调试模式已关闭</string>
+    <string name="debug_shell_auth_title">调试命令授权方式</string>
+    <string name="debug_shell_auth_summary_on">经 Shizuku 以 shell（uid 2000）执行探测命令</string>
+    <string name="debug_shell_auth_summary_off">以本应用自身用户（通常 uid 10xxx）执行，权限有限</string>
+    <string name="debug_probe_title">内置探测命令</string>
+    <string name="debug_probe_summary">固定命令集，不支持自定义；输出仅用于诊断</string>
+    <string name="debug_probe_run">运行</string>
+    <string name="debug_probe_failed">执行失败（退出码 %1$d）</string>
+    <string name="debug_probe_unavailable">当前授权方式不可用：请先启动 Shizuku 并授权本应用</string>
+    <string name="debug_probe_group_general">通用环境</string>
+    <string name="debug_probe_group_43499">Ghostlock（43499）支持条件</string>
+    <string name="debug_probe_group_98260">TimerRoot（98260）支持条件</string>
+    <string name="debug_probe_group_leak">信息泄露原语（98937 / 98499）</string>
+    <string name="debug_probe_uname">内核版本</string>
+    <string name="debug_probe_uname_cmd">uname -a</string>
+    <string name="debug_probe_selinux">SELinux 状态</string>
+    <string name="debug_probe_selinux_cmd">getenforce</string>
+    <string name="debug_probe_vr">vr.ko 是否加载</string>
+    <string name="debug_probe_vr_cmd">if grep -iE \'^vr[ _]\' /proc/modules; then echo VR_LOADED; else echo VR_NOT_LOADED; fi</string>
+    <string name="debug_probe_id">当前用户与进程上下文</string>
+    <string name="debug_probe_id_cmd">id; echo ---; ps -o PID,USER,NAME -p $$</string>
+    <string name="debug_probe_perf_paranoid">perf_event_paranoid</string>
+    <string name="debug_probe_perf_paranoid_cmd">cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo 缺失</string>
+    <string name="debug_probe_perf_open">perf_event_open 系统调用探测</string>
+    <string name="debug_probe_perf_open_cmd">ls -l /proc/sys/kernel/perf_event_paranoid; echo paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null); echo 样本计数器探测需要内核侧原语（见 98937 探测）</string>
+    <string name="debug_probe_kallsyms">kallsyms 可读性</string>
+    <string name="debug_probe_kallsyms_cmd">head -c 200 /proc/kallsyms 2>&amp;1 | head -5; echo ---; wc -l /proc/kallsyms 2>&amp;1</string>
+    <string name="debug_probe_tracefs">tracefs 可用性</string>
+    <string name="debug_probe_tracefs_cmd">ls -l /sys/kernel/tracing 2>&amp;1 | head -8; echo ---; ls /sys/kernel/debug/tracing 2>&amp;1 | head -5</string>
+    <string name="debug_probe_uhid">uhid 设备探测</string>
+    <string name="debug_probe_uhid_cmd">ls -l /dev/uhid 2>&amp;1; echo ---; getprop | grep -i hid | head -5</string>
+    <string name="debug_probe_timers">98260 运行环境</string>
+    <string name="debug_probe_timers_cmd">ls -l /data/local/tmp/t98260 2>&amp;1; echo ---; ls -l /data/local/tmp/ic-syms.txt 2>&amp;1</string>
+    <string name="shizuku_status_unauthorized">Shizuku 未授权</string>
+    <string name="shizuku_required_summary">本内核的提权需要 Shizuku：利用链要在 shell 域执行，请点击状态卡启动 Shizuku 并授权本应用</string>
 </resources>

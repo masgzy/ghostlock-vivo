@@ -1,5 +1,6 @@
 package io.github.masgzy.ghostlock.vivo.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
@@ -71,6 +72,7 @@ private enum class ParseDialogStage { Mode, Attach, TimerRootSource, TimerRootIm
 
 class GhostlockViewModel(
     private val repository: GhostlockRepository,
+    private val appContext: Context,
 ) : ViewModel() {
     private val effectChannel = Channel<GhostlockEffect>(Channel.BUFFERED)
     private val mutableState = MutableStateFlow(GhostlockUiState())
@@ -101,6 +103,8 @@ class GhostlockViewModel(
     private var attachTarget = AttachTarget.Ghostlock
     /** The INPUT dialog currently open is the TimerRoot full-package URL. */
     private var timerRootUrlPending = false
+    /** Staged uri for the binary-import confirm dialog (shell-uid warning). */
+    private var pendingBinaryImportUri: String? = null
     /* Queued vendor_boot request, shown once the current dialog closes. */
     private var vendorBootPromptPending = false
     private var vendorBootImported = false
@@ -110,11 +114,117 @@ class GhostlockViewModel(
         if (initialized) return
         initialized = true
         repository.setShizukuStatusListener { refreshAccessStatus() }
-        mutableState.update { it.copy(launchManagerOnSuccess = repository.launchManagerOnSuccess()) }
+        mutableState.update {
+            it.copy(
+                launchManagerOnSuccess = repository.launchManagerOnSuccess(),
+                vrGuardDisabled = repository.vrGuardDisabled(),
+                debugModeUnlocked = repository.debugModeUnlocked(),
+                debugShellAuthShizuku = repository.debugShellAuthShizuku(),
+                debugProbes = debugProbeCatalog(),
+            )
+        }
         viewModelScope.launch {
             refreshSnapshot()
             applyRecommendedShizuku()
             maybeSuggestShizukuForW3()
+        }
+    }
+
+    /* ---- 调试模式（关于页版本号连击解锁） ------------------------ */
+
+    /** Android developer-options easter egg: every 5th tap toggles the
+     * debug unlock, mirroring "you are now a developer" / off. */
+    private var versionTapCount = 0
+
+    fun onAboutVersionTap() {
+        versionTapCount += 1
+        if (versionTapCount % VERSION_TAP_THRESHOLD != 0) return
+        versionTapCount = 0
+        val unlocked = !repository.debugModeUnlocked()
+        repository.setDebugModeUnlocked(unlocked)
+        mutableState.update {
+            it.copy(
+                debugModeUnlocked = unlocked,
+                debugProbes = debugProbeCatalog(),
+            )
+        }
+        send(GhostlockEffect.Toast(if (unlocked) R.string.debug_mode_unlocked else R.string.debug_mode_locked))
+    }
+
+    fun onOpenDebug() {
+        mutableState.update { it.copy(debugScreenVisible = true) }
+    }
+
+    fun onCloseDebug() {
+        mutableState.update { it.copy(debugScreenVisible = false) }
+    }
+
+    fun onVrGuardDisableChanged(enabled: Boolean) {
+        repository.setVrGuardDisabled(enabled)
+        mutableState.update { it.copy(vrGuardDisabled = enabled) }
+    }
+
+    fun onDebugShellAuthChanged(useShizuku: Boolean) {
+        repository.setDebugShellAuthShizuku(useShizuku)
+        mutableState.update { it.copy(debugShellAuthShizuku = useShizuku) }
+    }
+
+    /**
+     * The fixed debug probe catalog (no custom commands): general environment,
+     * per-chain prerequisites and the leak primitives the woshigenm CVEs use.
+     */
+    private fun debugProbeCatalog(): List<DebugProbe> = listOf(
+        DebugProbe("uname", R.string.debug_probe_uname, R.string.debug_probe_group_general, R.string.debug_probe_uname_cmd),
+        DebugProbe("id", R.string.debug_probe_id, R.string.debug_probe_group_general, R.string.debug_probe_id_cmd),
+        DebugProbe("selinux", R.string.debug_probe_selinux, R.string.debug_probe_group_general, R.string.debug_probe_selinux_cmd),
+        DebugProbe("vr", R.string.debug_probe_vr, R.string.debug_probe_group_general, R.string.debug_probe_vr_cmd),
+        DebugProbe("perf_paranoid", R.string.debug_probe_perf_paranoid, R.string.debug_probe_group_43499, R.string.debug_probe_perf_paranoid_cmd),
+        DebugProbe("kallsyms", R.string.debug_probe_kallsyms, R.string.debug_probe_group_43499, R.string.debug_probe_kallsyms_cmd),
+        DebugProbe("tracefs", R.string.debug_probe_tracefs, R.string.debug_probe_group_98260, R.string.debug_probe_tracefs_cmd),
+        DebugProbe("timers", R.string.debug_probe_timers, R.string.debug_probe_group_98260, R.string.debug_probe_timers_cmd),
+        DebugProbe("perf_open", R.string.debug_probe_perf_open, R.string.debug_probe_group_leak, R.string.debug_probe_perf_open_cmd),
+        DebugProbe("uhid", R.string.debug_probe_uhid, R.string.debug_probe_group_leak, R.string.debug_probe_uhid_cmd),
+    )
+
+    fun onRunDebugProbe(id: String) {
+        val probe = state.value.debugProbes.firstOrNull { it.id == id } ?: return
+        val useShizuku = state.value.debugShellAuthShizuku
+        /* The catalog carries the command as a string resource; resolve it
+         * once here so the runner gets the literal shell line. */
+        val command = appContext.getString(probe.commandRes)
+        mutableState.update {
+            it.copy(
+                debugProbeStates = it.debugProbeStates + (id to DebugProbeResult(running = true)),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val output = StringBuilder()
+            val exit = repository.runDebugProbe(command, useShizuku) { line ->
+                synchronized(output) { output.appendLine(line) }
+                mutableState.update { s ->
+                    val current = s.debugProbeStates[id] ?: DebugProbeResult(running = true)
+                    s.copy(
+                        debugProbeStates = s.debugProbeStates + (id to current.copy(output = synchronized(output) { output.toString() })),
+                    )
+                }
+            }
+            if (exit == null && useShizuku) {
+                mutableState.update { s ->
+                    s.copy(
+                        debugProbeStates = s.debugProbeStates + (
+                            id to DebugProbeResult(output = "", exitCode = null)
+                            ),
+                    )
+                }
+                send(GhostlockEffect.Toast(R.string.debug_probe_unavailable))
+                return@launch
+            }
+            mutableState.update { s ->
+                val current = s.debugProbeStates[id] ?: DebugProbeResult()
+                s.copy(
+                    debugProbeStates = s.debugProbeStates + (id to current.copy(running = false, exitCode = exit)),
+                )
+            }
         }
     }
 
@@ -160,6 +270,7 @@ class GhostlockViewModel(
                 } else {
                     R.string.run_interrupted_message
                 },
+                dialogConfirmLabelRes = R.string.w3_shizuku_hint_enable,
             )
         }
     }
@@ -926,6 +1037,23 @@ class GhostlockViewModel(
     }
 
     fun onImportTimerRootBinary(uri: String) {
+        /* The confirm dialog guards the actual import: an imported t98260
+         * runs as shell (uid 2000), so an untrusted file is a real hazard. */
+        pendingBinaryImportUri = uri
+        mutableState.update {
+            it.copy(
+                dialogVisible = true,
+                dialogType = DialogType.CONFIRM,
+                dialogTitleRes = R.string.binary_import_confirm_title,
+                dialogMessageRes = R.string.binary_import_confirm_message,
+                dialogConfirmLabelRes = R.string.binary_import_confirm_anyway,
+                dialogDangerConfirm = true,
+            )
+        }
+    }
+
+    /** The actual import, run once the user confirmed the shell-uid warning. */
+    private fun importTimerRootBinaryAfterConfirm(uri: String) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.importTimerRootBinary(uri) }
                 .onSuccess {
@@ -1714,8 +1842,11 @@ class GhostlockViewModel(
         val renameTarget = state.value.userProfileRenameTarget
         val timerRootUrl = timerRootUrlPending
         timerRootUrlPending = false
+        val binaryImport = pendingBinaryImportUri
+        pendingBinaryImportUri = null
         dismissDialog(clearConfirmation = false)
         when {
+            binaryImport != null -> importTimerRootBinaryAfterConfirm(binaryImport)
             renameTarget != null -> renameUserProfile(renameTarget, value)
             timerRootUrl -> parseTimerRootUrl(value)
             dialogType == DialogType.INPUT -> parseUrl(value)
@@ -1763,6 +1894,7 @@ class GhostlockViewModel(
                 forceAttackTestEnabled = snapshot.forceAttackTest,
                 shizukuEnabled = snapshot.shizukuEnabled,
                 shizukuStatus = snapshot.shizukuStatus,
+                recommendShizuku = snapshot.recommendShizuku,
                 profileInvalidPaths = loaded?.invalidPaths ?: emptySet(),
                 executionHasProfile = loaded?.hasProfile ?: false,
                 customCpuPair = loaded?.let(::customCpuPairOf),
@@ -1947,6 +2079,9 @@ class GhostlockViewModel(
     }
 
     private companion object {
+        /** Taps on the About version row required to toggle debug mode. */
+        const val VERSION_TAP_THRESHOLD = 5
+
         const val VendorBootFileName = "vendor_boot.img"
 
         /** Pause between "chain completed" and the manager launch: ksud's
@@ -2328,6 +2463,11 @@ class GhostlockViewModel(
 
     private fun dismissDialog(clearConfirmation: Boolean = true) {
         if (clearConfirmation) pendingConfirmation = null
+        if (state.value.dialogType == DialogType.CONFIRM) {
+            /* A dismissed danger-confirm leaves its staged uri dangling; the
+             * user chose Cancel, so nothing may import on a later confirm. */
+            pendingBinaryImportUri = null
+        }
         mutableState.update {
             it.copy(
                 dialogVisible = false,
@@ -2348,6 +2488,7 @@ class GhostlockViewModel(
                 dialogCurrentItemIndex = -1,
                 dialogInput = "",
                 dialogConfirmLabelRes = R.string.parse_start,
+                dialogDangerConfirm = false,
                 dialogDocUrl = null,
                 userProfileRenameTarget = null,
             )

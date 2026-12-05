@@ -83,6 +83,9 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         const val ExtractBinaryName = "libextract.so"
         const val DefaultDebugLocation = "Download/ghostlock-debug-log"
         const val PrefForceAttackTest = "force_attack_test"
+        const val PrefVrGuardDisabled = "vr_guard_disabled"
+        const val PrefDebugModeUnlocked = "debug_mode_unlocked"
+        const val PrefDebugShellAuthShizuku = "debug_shell_auth_shizuku"
         const val PrefDebugExportEnabled = "debug_export_enabled"
         const val PrefDebugExportLocation = "debug_export_location"
         const val PrefDebugKernelLogEnabled = "debug_kernel_log_enabled"
@@ -162,6 +165,10 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
     private var selectedCpuPair = 0
     private var safeModeEnabled = false
     private var forceAttackTest = false
+    /** 关闭 vr.ko 绕过（高级设置；非 vivo/iQOO 设备的兼容开关）。 */
+    private var vrGuardDisabled = false
+    private var debugModeUnlocked = false
+    private var debugShellAuthShizuku = true
     private var shizukuEnabled = false
     /** True once the user flipped the toggle; only then does it override the
      * profile suggestion (PROFILE-SUGGEST-01). */
@@ -174,6 +181,7 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         restoreCpuPair()
         restoreShizukuPreference()
         restoreForceAttackTest()
+        restoreAdvancedFlags()
         dropLegacyOffsetsCache()
         migrateLegacyOffsetsStore()
     }
@@ -259,6 +267,72 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
     override fun setForceAttackTest(enabled: Boolean) {
         forceAttackTest = enabled
         preferences.edit { putBoolean(PrefForceAttackTest, enabled) }
+    }
+
+    /** Restores the advanced-settings flags (vr.ko bypass, debug mode). */
+    private fun restoreAdvancedFlags() {
+        vrGuardDisabled = preferences.getBoolean(PrefVrGuardDisabled, false)
+        debugModeUnlocked = preferences.getBoolean(PrefDebugModeUnlocked, false)
+        debugShellAuthShizuku = preferences.getBoolean(PrefDebugShellAuthShizuku, true)
+    }
+
+    override fun vrGuardDisabled(): Boolean = vrGuardDisabled
+
+    override fun setVrGuardDisabled(enabled: Boolean) {
+        vrGuardDisabled = enabled
+        preferences.edit { putBoolean(PrefVrGuardDisabled, enabled) }
+    }
+
+    override fun debugModeUnlocked(): Boolean = debugModeUnlocked
+
+    override fun setDebugModeUnlocked(unlocked: Boolean) {
+        debugModeUnlocked = unlocked
+        preferences.edit { putBoolean(PrefDebugModeUnlocked, unlocked) }
+    }
+
+    override fun debugShellAuthShizuku(): Boolean = debugShellAuthShizuku
+
+    override fun setDebugShellAuthShizuku(useShizuku: Boolean) {
+        debugShellAuthShizuku = useShizuku
+        preferences.edit { putBoolean(PrefDebugShellAuthShizuku, useShizuku) }
+    }
+
+    override suspend fun runDebugProbe(
+        command: String,
+        useShizuku: Boolean,
+        onLog: (String) -> Unit,
+    ): Int? = withContext(Dispatchers.IO) {
+        if (useShizuku) {
+            shizukuRunner.runProbeCommand(command, onLog)
+        } else {
+            runLocalProbe(command, onLog)
+        }
+    }
+
+    /** App-user probe execution (debug mode, Shizuku off): a plain `sh -c`. */
+    private fun runLocalProbe(command: String, onLog: (String) -> Unit): Int {
+        return try {
+            val process = ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true)
+                .start()
+            val reader = process.inputStream.bufferedReader()
+            val tailer = Thread {
+                try {
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        onLog(line)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            tailer.start()
+            val code = process.waitFor()
+            tailer.join(2000)
+            code
+        } catch (error: Exception) {
+            onLog("probe error: ${error.message}")
+            -1
+        }
     }
 
     override fun setShizukuEnabled(enabled: Boolean) {
@@ -1392,6 +1466,9 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             )
             if (forceAttackTest) {
                 argv += "--force-attack"
+            }
+            if (vrGuardDisabled) {
+                argv += "--no-vr-guard"
             }
             if (!debugDir.isNullOrEmpty()) {
                 argv += listOf("--dump-kernel-log", debugDir)

@@ -116,6 +116,8 @@ data class GhostlockUiState(
     val kernelSupported: Boolean = false,
     val shizukuEnabled: Boolean = false,
     val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_REQUIRED,
+    /** The loaded profile requires the Shizuku path for this kernel. */
+    val recommendShizuku: Boolean = false,
     val running: Boolean = false,
     val cpuPairLabels: List<String> = emptyList(),
     val cpuPairIndex: Int = 0,
@@ -137,6 +139,10 @@ data class GhostlockUiState(
     val dialogCurrentItemIndex: Int = -1,
     val dialogInput: String = "",
     val dialogConfirmLabelRes: Int = R.string.parse_start,
+    /** CONFIRM dialog: render the confirm action in the danger (red) style —
+     * used by the binary-import warning where the suggested action is the
+     * risky one and must not read as the accent-coloured default. */
+    val dialogDangerConfirm: Boolean = false,
     /** Documentation URL shown as an extra button on a NOTICE dialog. */
     val dialogDocUrl: String? = null,
     val overwriteDialogVisible: Boolean = false,
@@ -150,6 +156,15 @@ data class GhostlockUiState(
     val debugExportEnabled: Boolean = true,
     val debugExportLocation: String = "",
     val debugKernelLogEnabled: Boolean = true,
+    /** vr.ko bypass disable (non-vivo/iQOO devices; untested elsewhere). */
+    val vrGuardDisabled: Boolean = false,
+    /** Unlocked by tapping the version row on the About page 5 times. */
+    val debugModeUnlocked: Boolean = false,
+    val debugScreenVisible: Boolean = false,
+    /** true = probes run via Shizuku (shell uid 2000), false = app user. */
+    val debugShellAuthShizuku: Boolean = true,
+    val debugProbes: List<DebugProbe> = emptyList(),
+    val debugProbeStates: Map<String, DebugProbeResult> = emptyMap(),
     val aboutVisible: Boolean = false,
     val parametersVisible: Boolean = false,
     val profileOverrideVisible: Boolean = false,
@@ -219,6 +234,23 @@ data class GhostlockUiState(
 )
 
 enum class DialogType { NONE, LIST, INPUT, CONFIRM, NOTICE, VENDOR_BOOT }
+
+/** One built-in debug-mode probe: a fixed (non-customizable) shell command
+ * with its display title and catalog group. */
+data class DebugProbe(
+    val id: String,
+    val titleRes: Int,
+    val groupRes: Int,
+    val commandRes: Int,
+)
+
+/** Last outcome of one debug probe: streaming while running, then the
+ * captured output plus the exit code (null = never run / cancelled). */
+data class DebugProbeResult(
+    val running: Boolean = false,
+    val output: String = "",
+    val exitCode: Int? = null,
+)
 
 data class GhostlockLogLine(val text: String, val color: Int)
 
@@ -308,6 +340,14 @@ interface GhostlockActions {
     fun onDebugExportChanged(enabled: Boolean)
     fun onDebugExportLocationPick()
     fun onDebugKernelLogChanged(enabled: Boolean)
+    /** 调试模式（关于页连击解锁）: entry + probe runner。 */
+    fun onOpenDebug()
+    fun onCloseDebug()
+    fun onVrGuardDisableChanged(enabled: Boolean)
+    fun onDebugShellAuthChanged(useShizuku: Boolean)
+    fun onRunDebugProbe(id: String)
+    /** 关于页版本号连击（5 次切换调试模式解锁状态）。 */
+    fun onAboutVersionTap()
     fun onOpenParameters()
     fun onCloseParameters()
     fun onOpenLoadConfig()
@@ -348,6 +388,7 @@ internal sealed interface GhostlockScreen : NavKey {
     data object TimerRootTablePicker : GhostlockScreen
     data object TimerRootEdit : GhostlockScreen
     data object TimerRootDocs : GhostlockScreen
+    data object Debug : GhostlockScreen
 }
 
 internal fun navigationPath(state: GhostlockUiState): List<GhostlockScreen> {
@@ -369,6 +410,10 @@ internal fun navigationPath(state: GhostlockUiState): List<GhostlockScreen> {
     path += GhostlockScreen.Advanced
     if (state.aboutVisible) {
         path += GhostlockScreen.About
+        return path
+    }
+    if (state.debugScreenVisible) {
+        path += GhostlockScreen.Debug
         return path
     }
     if (state.timerRootConfigVisible) {
@@ -425,6 +470,7 @@ private fun closeScreen(screen: GhostlockScreen, actions: GhostlockActions) {
         GhostlockScreen.TimerRootTablePicker -> actions.onCloseTimerRootTablePicker()
         GhostlockScreen.TimerRootEdit -> actions.onCloseTimerRootEdit()
         GhostlockScreen.TimerRootDocs -> actions.onCloseTimerRootDocs()
+        GhostlockScreen.Debug -> actions.onCloseDebug()
     }
 }
 
@@ -478,7 +524,7 @@ internal fun GhostlockApp(
                         AdvancedScreen(state = state, actions = actions)
                     }
                     entry<GhostlockScreen.About>(swipeDismiss = swipeBack) {
-                        AboutScreen(onBack = actions::onCloseAbout)
+                        AboutScreen(onBack = actions::onCloseAbout, onVersionTap = actions::onAboutVersionTap)
                     }
                     entry<GhostlockScreen.Parameters>(swipeDismiss = swipeBack) {
                         ParameterScreen(state = state, actions = actions)
@@ -512,6 +558,9 @@ internal fun GhostlockApp(
                     }
                     entry<GhostlockScreen.TimerRootDocs>(swipeDismiss = swipeBack) {
                         TimerRootDocsScreen(onBack = actions::onCloseTimerRootDocs)
+                    }
+                    entry<GhostlockScreen.Debug>(swipeDismiss = swipeBack) {
+                        DebugScreen(state = state, actions = actions)
                     }
                 }
                 GhostlockDialog(state = state, actions = actions)
@@ -862,8 +911,14 @@ private fun GhostlockDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         TextButton(
                             modifier = Modifier.weight(1f),
-                            text = stringResource(R.string.w3_shizuku_hint_enable),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            text = stringResource(state.dialogConfirmLabelRes),
+                            colors = if (state.dialogDangerConfirm) {
+                                /* The risky action wears the danger colour so it
+                                 * cannot be confused with a suggested one. */
+                                ButtonDefaults.textButtonColors(color = Color(0xFFE53935))
+                            } else {
+                                ButtonDefaults.textButtonColorsPrimary()
+                            },
                             onClick = { actions.onDialogConfirm("") },
                         )
                     }
@@ -1049,6 +1104,7 @@ private fun ControlPanel(
             },
             shizukuEnabled = state.shizukuEnabled,
             shizukuStatus = state.shizukuStatus,
+            recommendShizuku = state.recommendShizuku,
             timerRootChain = state.exploitChain == ExploitChain.TIMER_ROOT,
             onParametersClick = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
                 actions::onOpenTimerRootConfig
@@ -1178,12 +1234,16 @@ private fun ActivationStatusCard(
     shizukuEnabled: Boolean,
     shizukuStatus: ShizukuStatus,
     timerRootChain: Boolean = false,
+    /** The profile itself needs Shizuku; without the toggle the escalation
+     * cannot reach uid 0 and the card must not read as ready. */
+    recommendShizuku: Boolean = false,
     onParametersClick: () -> Unit,
     onShizukuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accessReady = !shizukuEnabled || shizukuStatus == ShizukuStatus.READY
-    val ready = supported && profileAvailable && profileValid && accessReady
+    val shizukuGate = recommendShizuku && !shizukuEnabled
+    val ready = supported && profileAvailable && profileValid && accessReady && !shizukuGate
     val missing = !supported || !profileAvailable
     val (backgroundColor, title, icon) = when {
         ready -> Triple(
@@ -1204,6 +1264,12 @@ private fun ActivationStatusCard(
                 else -> R.string.kernel_profile_required
             },
             Icons.Rounded.RemoveCircleOutline,
+        )
+
+        shizukuGate -> Triple(
+            MiuixTheme.colorScheme.errorContainer,
+            R.string.shizuku_status_unauthorized,
+            Icons.Rounded.ErrorOutline,
         )
 
         else -> Triple(
@@ -1227,6 +1293,7 @@ private fun ActivationStatusCard(
         }
 
         timerRootChain -> R.string.timerroot_config_ready
+        shizukuGate -> R.string.shizuku_required_summary
         ready && shizukuEnabled -> R.string.kernel_profile_ready_shizuku
         ready -> R.string.kernel_profile_ready
         !supported -> R.string.kernel_unsupported_summary
@@ -1237,7 +1304,7 @@ private fun ActivationStatusCard(
 
         else -> R.string.shizuku_status_not_running
     }
-    val action = if (supported && profileAvailable && profileValid && !accessReady) {
+    val action = if ((supported && profileAvailable && profileValid && !accessReady) || shizukuGate) {
         onShizukuClick
     } else {
         onParametersClick

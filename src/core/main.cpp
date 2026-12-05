@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
 
         bool app_call = false;
         bool force_attack = false;
+        bool vr_guard_disabled = false;
         bool status_record = false;
         const char *prebuilt_path = nullptr;
         const char *dump_dir = nullptr;
@@ -47,13 +48,15 @@ int main(int argc, char **argv) {
                 force_attack = true;
             } else if (std::string_view(argv[i]) == "--enable-status-record") {
                 status_record = true;
+            } else if (std::string_view(argv[i]) == "--no-vr-guard") {
+                vr_guard_disabled = true;
             } else if (std::string_view(argv[i]) == "--load-prebuilt-profile" &&i + 1 < argc) {
                 prebuilt_path = argv[++i];
             } else if (std::string_view(argv[i]) == "--dump-kernel-log" && i + 1 < argc) {
                 dump_dir = argv[++i];
             } else {
                 pr_error("usage: %s [--ghostlock-app-call | --load-prebuilt-profile <bin>]"
-                " [--dump-kernel-log <dir>] [--force-attack] [--enable-status-record]\n", argv[0]);
+                " [--dump-kernel-log <dir>] [--force-attack] [--enable-status-record] [--no-vr-guard]\n", argv[0]);
                 return 1;
             }
         }
@@ -86,6 +89,7 @@ int main(int argc, char **argv) {
         }
 
         auto &session = session::g_exploit_session;
+        session.vr_guard_disabled = vr_guard_disabled;
         /* The component selection comes from the wire; the route field is the
          * fallback when a middleware id was not carried. */
         if (ids.middleware == 0) {

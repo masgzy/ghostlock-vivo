@@ -368,4 +368,51 @@
     <string name="vivo_vendor_boot_imported">vendor_boot.img imported; vr.ko offsets will be read from it at run time</string>
     <string name="vivo_vendor_boot_invalid">Not a vendor_boot image: the magic and size check failed. Pick the vendor_boot.img from the firmware - boot.img and init_boot.img are different partitions and cannot supply vr.ko offsets.</string>
     <string name="vivo_vendor_boot_cancel">Cancel</string>
+
+    <!-- Binary import confirmation -->
+    <string name="binary_import_confirm_title">Import binary file</string>
+    <string name="binary_import_confirm_message">An imported custom binary runs as the shell (uid 2000) user. If you did not obtain it from GitHub or another trusted source, it may carry malicious code - verify the source before importing.</string>
+    <string name="binary_import_confirm_anyway">Import anyway</string>
+    <!-- vr.ko bypass switch -->
+    <string name="vr_guard_disable">Disable vr.ko bypass</string>
+    <string name="vr_guard_disable_summary">This app neutralizes vivo\'s vr.ko anti-root detection (W1c global disarm + W2b per-task tag clear). Non-vivo/iQOO devices usually have no vr.ko and skip the steps automatically, so manual disabling is rarely needed. Enable it only when a non-vivo/iQOO device misbehaves in these steps; the switch is untested on other brands and may not help.</string>
+    <!-- Debug mode -->
+    <string name="debug_mode_title">Debug mode</string>
+    <string name="debug_mode_entry_summary">Run the built-in probe commands and check this device\'s exploit-chain prerequisites</string>
+    <string name="debug_mode_unlocked">Developer debug mode enabled</string>
+    <string name="debug_mode_locked">Debug mode disabled</string>
+    <string name="debug_shell_auth_title">Debug command authorization</string>
+    <string name="debug_shell_auth_summary_on">Run probes as shell (uid 2000) via Shizuku</string>
+    <string name="debug_shell_auth_summary_off">Run probes as this app\'s own user (usually uid 10xxx) with limited privileges</string>
+    <string name="debug_probe_title">Built-in probe commands</string>
+    <string name="debug_probe_summary">Fixed command set, not customizable; output is diagnostic only</string>
+    <string name="debug_probe_run">Run</string>
+    <string name="debug_probe_failed">Execution failed (exit code %1$d)</string>
+    <string name="debug_probe_unavailable">The current authorization is unavailable: start Shizuku and grant this app first</string>
+    <string name="debug_probe_group_general">General environment</string>
+    <string name="debug_probe_group_43499">Ghostlock (43499) prerequisites</string>
+    <string name="debug_probe_group_98260">TimerRoot (98260) prerequisites</string>
+    <string name="debug_probe_group_leak">Info-leak primitives (98937 / 98499)</string>
+    <string name="debug_probe_uname">Kernel version</string>
+    <string name="debug_probe_uname_cmd">uname -a</string>
+    <string name="debug_probe_selinux">SELinux state</string>
+    <string name="debug_probe_selinux_cmd">getenforce</string>
+    <string name="debug_probe_vr">vr.ko loaded</string>
+    <string name="debug_probe_vr_cmd">if grep -iE \'^vr[ _]\' /proc/modules; then echo VR_LOADED; else echo VR_NOT_LOADED; fi</string>
+    <string name="debug_probe_id">Current user and process context</string>
+    <string name="debug_probe_id_cmd">id; echo ---; ps -o PID,USER,NAME -p $$</string>
+    <string name="debug_probe_perf_paranoid">perf_event_paranoid</string>
+    <string name="debug_probe_perf_paranoid_cmd">cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo missing</string>
+    <string name="debug_probe_perf_open">perf_event_open syscall probe</string>
+    <string name="debug_probe_perf_open_cmd">ls -l /proc/sys/kernel/perf_event_paranoid; echo paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null); echo in-kernel sampling needs the 98937 primitive</string>
+    <string name="debug_probe_kallsyms">kallsyms readability</string>
+    <string name="debug_probe_kallsyms_cmd">head -c 200 /proc/kallsyms 2>&amp;1 | head -5; echo ---; wc -l /proc/kallsyms 2>&amp;1</string>
+    <string name="debug_probe_tracefs">tracefs availability</string>
+    <string name="debug_probe_tracefs_cmd">ls -l /sys/kernel/tracing 2>&amp;1 | head -8; echo ---; ls /sys/kernel/debug/tracing 2>&amp;1 | head -5</string>
+    <string name="debug_probe_uhid">uhid device probe</string>
+    <string name="debug_probe_uhid_cmd">ls -l /dev/uhid 2>&amp;1; echo ---; getprop | grep -i hid | head -5</string>
+    <string name="debug_probe_timers">98260 runtime env</string>
+    <string name="debug_probe_timers_cmd">ls -l /data/local/tmp/t98260 2>&amp;1; echo ---; ls -l /data/local/tmp/ic-syms.txt 2>&amp;1</string>
+    <string name="shizuku_status_unauthorized">Shizuku not authorized</string>
+    <string name="shizuku_required_summary">This kernel\'s escalation needs Shizuku: the chain must run in the shell domain. Tap the status card to start Shizuku and grant this app access.</string>
 </resources>

