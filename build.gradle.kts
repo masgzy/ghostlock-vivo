@@ -295,3 +295,80 @@ tasks.register<Copy>("prepareWacomProbeJniLibs") {
         check(code == 0) { "llvm-strip failed with $code" }
     }
 }
+
+// Vendored CVE-2026-99491 backend (third_party/wacomuaf, JANUS-KSU,
+// ChaYeWuu, Apache-2.0): the wacom HID sibling-device UAF chain as a
+// standalone static PIE, packaged like the TimerRoot core so the Shizuku
+// runner execs it (shell domain: tracefs kprobe + writable /dev/uhid). The
+// offsets are hardcoded for the prague/yili 6.12.69 build, so the app gates
+// the run on the exact kernel release before launching it.
+tasks.register<Exec>("buildWacomUafNative") {
+    description = "Build the vendored CVE-2026-99491 backend (libwacomuaf.so)"
+    workingDir(rootProject.file("third_party/wacomuaf"))
+    commandLine(
+        "sh", "build.sh",
+        rootProject.file("build/native/libwacomuaf.so").absolutePath,
+    )
+    environment("CC", extractNdkTools().clang)
+    environment("ANDROID_NDK_HOME", resolveNdkDir())
+    inputs.files(
+        fileTree("third_party/wacomuaf") { include("*.c", "*.inc", "build.sh") },
+    )
+    outputs.file(file("build/native/libwacomuaf.so"))
+}
+
+tasks.register<Copy>("prepareWacomUafJniLibs") {
+    description = "prepareWacomUafJniLibs"
+    dependsOn("buildWacomUafNative")
+    from("build/native/libwacomuaf.so")
+    into("app/src/main/jniLibs/arm64-v8a")
+    rename { "libwacomuaf.so" }
+    val stripPath = File(extractNdkTools().clang)
+        .resolveSibling("llvm-strip").absolutePath
+    val packagedPath = File(rootDir, "app/src/main/jniLibs/arm64-v8a/libwacomuaf.so").absolutePath
+    doLast {
+        val code = ProcessBuilder(stripPath, "--strip-all", packagedPath)
+            .inheritIO()
+            .start()
+            .waitFor()
+        check(code == 0) { "llvm-strip failed with $code" }
+    }
+}
+
+// Vendored CVE-2026-64560 backend (third_party/prague64560, Prague-KSU,
+// ChaYeWuu, Apache-2.0): the posix-cpu-timers non-leader exec() UAF chain
+// as a standalone static PIE. The binary fingerprint-gates itself before
+// any kernel write; the app adds a kernel-release whitelist on top. Its
+// --preflight mode doubles as a safe debug-mode probe (no race, no writes).
+tasks.register<Exec>("buildPrague64560Native") {
+    description = "Build the vendored CVE-2026-64560 backend (libprague64560.so)"
+    workingDir(rootProject.file("third_party/prague64560"))
+    commandLine(
+        "sh", "build.sh",
+        rootProject.file("build/native/libprague64560.so").absolutePath,
+    )
+    environment("CC", extractNdkTools().clang)
+    environment("ANDROID_NDK_HOME", resolveNdkDir())
+    inputs.files(
+        fileTree("third_party/prague64560") { include("*.c", "*.inc", "build.sh") },
+    )
+    outputs.file(file("build/native/libprague64560.so"))
+}
+
+tasks.register<Copy>("preparePrague64560JniLibs") {
+    description = "preparePrague64560JniLibs"
+    dependsOn("buildPrague64560Native")
+    from("build/native/libprague64560.so")
+    into("app/src/main/jniLibs/arm64-v8a")
+    rename { "libprague64560.so" }
+    val stripPath = File(extractNdkTools().clang)
+        .resolveSibling("llvm-strip").absolutePath
+    val packagedPath = File(rootDir, "app/src/main/jniLibs/arm64-v8a/libprague64560.so").absolutePath
+    doLast {
+        val code = ProcessBuilder(stripPath, "--strip-all", packagedPath)
+            .inheritIO()
+            .start()
+            .waitFor()
+        check(code == 0) { "llvm-strip failed with $code" }
+    }
+}

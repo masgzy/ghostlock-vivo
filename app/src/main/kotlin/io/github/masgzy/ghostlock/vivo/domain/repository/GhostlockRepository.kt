@@ -50,13 +50,16 @@ interface GhostlockRepository {
 
     /**
      * Runs one vendored PoC probe binary ([binary] = packaged jniLib name,
-     * e.g. libperfprobe.so) with the chosen authorization. The app-user path
-     * execs the extracted lib directly; the Shizuku path stages it into the
-     * shell work dir first. Returns the exit code, or null when the
-     * authorization path is unavailable.
+     * e.g. libperfprobe.so) with the chosen authorization. [args] carries an
+     * optional single argument string (e.g. "--preflight" for the 64560
+     * core's no-write preflight mode). The app-user path execs the extracted
+     * lib directly; the Shizuku path stages it into the shell work dir
+     * first. Returns the exit code, or null when the authorization path is
+     * unavailable.
      */
     suspend fun runDebugBinaryProbe(
         binary: String,
+        args: String?,
         useShizuku: Boolean,
         onLog: (String) -> Unit,
     ): Int?
@@ -144,6 +147,29 @@ interface GhostlockRepository {
 
     /** Runs the TimerRoot (CVE-2026-98260) chain through Shizuku. */
     suspend fun runExploitAsTimerRoot(onLog: (String) -> Unit): Int
+
+    /**
+     * Vendored ChaYeWuu backend state (WACOM_UAF / PRAGUE_64560): packaged
+     * core presence, the app-side kernel/device gate preview and the
+     * imported KSU module payload. The authoritative gate re-runs
+     * shell-side on every run.
+     */
+    suspend fun cveBackendState(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain): io.github.masgzy.ghostlock.vivo.domain.model.CveBackendState
+
+    /** Imports a user-provided KSU module payload (.ko, SAF uri). */
+    suspend fun importCvePayload(
+        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
+        uri: String,
+    ): String?
+
+    /** Removes the imported payload; the next run clears the shell side too. */
+    suspend fun removeCvePayload(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain)
+
+    /** Runs one vendored ChaYeWuu backend chain through Shizuku. */
+    suspend fun runExploitAsCveBackend(
+        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
+        onLog: (String) -> Unit,
+    ): Int
 
     /**
      * Absolute path of an already staged image (a `cacheDocument` target), or

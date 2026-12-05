@@ -6,9 +6,9 @@
 ![License](https://shields.io/github/license/masgzy/ghostlock-vivo)
 ![Release](https://shields.io/github/v/tag/masgzy/ghostlock-vivo?label=release&sort=semver)
 ![API](https://shields.io/badge/Android%2012%2B-arm64%20v8a-green)
-![Kernel](https://shields.io/badge/CVE--2026--43499%20%7C%20CVE--2026--98260-PI%20futex%20%7C%20POSIX%20timer-blue)
+![Kernel](https://shields.io/badge/CVE--2026--43499%20%7C%2098260%20%7C%2099491%20%7C%2064560-4%20backends-blue)
 
-GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root 并加载 KernelSU 系管理器，新增 **vr.ko 反检测中和**、**vendor_boot vr.ko 偏移探测**与 **TimerRoot（CVE-2026-98260）漏洞利用链**。
+GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root 并加载 KernelSU 系管理器，新增 **vr.ko 反检测中和**、**vendor_boot vr.ko 偏移探测**与 **TimerRoot（CVE-2026-98260）/ WacomUAF（CVE-2026-99491）/ Prague64560（CVE-2026-64560）三条外部利用链**。
 
 > [!WARNING]
 > 内核利用工具。仅可在你拥有的设备上使用；操作失败可能导致内核崩溃或数据丢失。重启是唯一的干净回退方式。
@@ -18,9 +18,12 @@ GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root
 
 ## 功能特性
 
-- **双漏洞利用链**（主界面可选）：
+- **四条漏洞利用链**（主界面「漏洞利用链」可选）：
   - **Ghostlock（CVE-2026-43499）**——原生 PI-futex 竞争管线（W1/W2/W3 → root child → KernelSU late-load）；
-  - **TimerRoot（CVE-2026-98260）**——POSIX CPU timer UAF 链，经 Shizuku 以 shell 域运行 `t98260` 二进制，并完成 ksud 交接（基于 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)，GPL-3.0）。
+  - **TimerRoot（CVE-2026-98260）**——POSIX CPU timer UAF 链，经 Shizuku 以 shell 域运行 `t98260` 二进制，并完成 ksud 交接（基于 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)，GPL-3.0）；
+  - **WacomUAF（CVE-2026-99491）**——wacom HID 兄弟设备 UAF 链（[JANUS-KSU](https://github.com/ChaYeWuu/prague-CVE-2026-99491)，Apache-2.0，vendored）；可选导入管理器配套 `.ko` 载荷；
+  - **Prague64560（CVE-2026-64560）**——posix-cpu-timers 非 leader exec() 竞态 UAF 链（[Prague-KSU](https://github.com/ChaYeWuu/prague-CVE-2026-64560-OS4.0)，Apache-2.0，vendored）。
+  - 后两条链的偏移写死在 prague `6.12.69` 单一内核构建（验证设备：K90 Max / K Pad 2 / 小米 15 / Pixel blazer）；App 与 shell 侧双重内核/设备白名单，未匹配直接拒绝，不提供绕过开关。详见「CVE 后端配置」。
 - **vr.ko 反 root 检测中和**（vivo 设备）：
   - W1c 全局解除 `__tracepoint_sys_exit` 探针（boot.img 反汇编推导，kallsyms 缺符号时也能定位）；
   - W2b 每任务标签清除，标签偏移从 `vendor_boot.img` 的 `lib/modules/vr.ko` 实时探测（`--vendor-boot`）。
@@ -54,6 +57,13 @@ APK 自带 **配置驱动的 `libtimerroot.so`**（CI 从 `third_party/timerroot
 3. 点击 **执行**。成功后 KernelSU 模块加载并拉起管理器。
 
 扩展 ic-syms 表格式见[TimerRoot 配置说明](docs/timerroot-config.md)。
+
+### WacomUAF / Prague64560 链（CVE-2026-99491 / CVE-2026-64560）
+
+两条链共用「漏洞利用链」下拉里的 **CVE 后端配置** 页：内核/核心就绪状态、可选的
+KSU 模块载荷（`.ko`）导入。链内核按上游验证设备硬编码白名单（`uname -r` 精确
+匹配 + shell 侧设备代号复核），其它设备一律拒绝执行；未导入 `.ko` 时链仍能到
+uid 0 但管理器无法接管。运行必须经 Shizuku（shell 域）。
 
 ### 配置文件说明
 

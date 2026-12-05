@@ -7,9 +7,11 @@ data class CpuPair(val primary: Int, val consumer: Int) {
 /**
  * Which exploit chain the Run button drives. GHOSTLOCK is the in-tree
  * CVE-2026-43499 native pipeline; TIMER_ROOT shells out to the t98260
- * binary (CVE-2026-98260, kzktor/ic-timer-lpe lineage) through Shizuku.
+ * binary (CVE-2026-98260, kzktor/ic-timer-lpe lineage) through Shizuku;
+ * WACOM_UAF (CVE-2026-99491, JANUS-KSU) and PRAGUE_64560 (CVE-2026-64560,
+ * Prague-KSU) run the vendored ChaYeWuu cores the same way.
  */
-enum class ExploitChain { GHOSTLOCK, TIMER_ROOT }
+enum class ExploitChain { GHOSTLOCK, TIMER_ROOT, WACOM_UAF, PRAGUE_64560 }
 
 /** One candidate library inside a manager APK's lib/arm64-v8a. */
 data class KsudLibraryEntry(
@@ -106,6 +108,32 @@ data class TimerRootState(
 }
 
 enum class TimerRootBinarySource { MISSING, BUNDLED, EMBEDDED, IMPORTED }
+
+/**
+ * Status of one vendored ChaYeWuu backend (WACOM_UAF / PRAGUE_64560).
+ *
+ * Unlike the table-driven TimerRoot core these binaries hardcode the
+ * offsets of one kernel build, so the gate is an exact `uname -r` match
+ * plus a device-codename whitelist (double-checked shell-side by the
+ * UserService before anything is staged). The optional payload is the
+ * user-imported KSU kernel module image (.ko); without it both chains
+ * still reach uid 0 but no root manager can take over.
+ */
+data class CveBackendState(
+    val chain: ExploitChain,
+    /** The packaged jniLib core is present (always true in release builds). */
+    val binaryAvailable: Boolean = false,
+    val binarySizeBytes: Long = 0,
+    /** Device `uname -r` as seen by the app. */
+    val kernelRelease: String = "",
+    /** [kernelRelease] exactly matches the hardcoded build. */
+    val kernelWhitelisted: Boolean = false,
+    /** Device codename passed the whitelist (null = unknown to the app). */
+    val deviceWhitelisted: Boolean? = null,
+    /** User-imported KSU module image (.ko) present. */
+    val payloadImported: Boolean = false,
+    val payloadSizeBytes: Long = 0,
+)
 
 /** Geometry key set of the extended ic-syms table (the "98260 配置").
  * Mirrors ic_geo_keys[] in third_party/timerroot/ic_syms.c

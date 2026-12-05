@@ -12,6 +12,7 @@ import io.github.masgzy.ghostlock.vivo.BuildConfig
 import io.github.masgzy.ghostlock.vivo.BuildInfo
 import io.github.masgzy.ghostlock.vivo.data.ManagerScanner
 import io.github.masgzy.ghostlock.vivo.domain.model.CpuPair
+import io.github.masgzy.ghostlock.vivo.domain.model.CveBackendState
 import io.github.masgzy.ghostlock.vivo.domain.model.DebugSettings
 import io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain
 import io.github.masgzy.ghostlock.vivo.domain.model.KsudLibraryEntry
@@ -311,14 +312,15 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
 
     override suspend fun runDebugBinaryProbe(
         binary: String,
+        args: String?,
         useShizuku: Boolean,
         onLog: (String) -> Unit,
     ): Int? = withContext(Dispatchers.IO) {
         val path = File(appContext.applicationInfo.nativeLibraryDir, binary).absolutePath
         if (useShizuku) {
-            shizukuRunner.runProbeBinary(path, onLog)
+            shizukuRunner.runProbeBinary(path, args, onLog)
         } else {
-            runLocalProbe(path, onLog)
+            runLocalProbe(if (args.isNullOrBlank()) path else "$path $args", onLog)
         }
     }
 
@@ -367,11 +369,9 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
     }
 
     override fun exploitChain(): ExploitChain =
-        if (preferences.getString(PREF_EXPLOIT_CHAIN, null) == ExploitChain.TIMER_ROOT.name) {
-            ExploitChain.TIMER_ROOT
-        } else {
-            ExploitChain.GHOSTLOCK
-        }
+        preferences.getString(PREF_EXPLOIT_CHAIN, null)
+            ?.let { stored -> ExploitChain.entries.firstOrNull { it.name == stored } }
+            ?: ExploitChain.GHOSTLOCK
 
     override fun setExploitChain(chain: ExploitChain) {
         preferences.edit { putString(PREF_EXPLOIT_CHAIN, chain.name) }
@@ -800,6 +800,76 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             symsTable = syms,
             safeMode = safeModeEnabled,
             allowAnyKernel = timerRootAllowAnyKernel(),
+            onLog = onLog,
+        )
+    }
+
+    override suspend fun cveBackendState(
+        chain: ExploitChain,
+    ): CveBackendState = withContext(Dispatchers.IO) {
+        val binaryName = CveBackendCatalog.BINARY_NAME[chain]
+            ?: return@withContext CveBackendState(chain = chain)
+        val bundled = File(appContext.applicationInfo.nativeLibraryDir, binaryName)
+            .takeIf { it.isFile && it.length() > 0 }
+        val payload = File(filesDir, CveBackendCatalog.payloadFileName(chain))
+            .takeIf { it.isFile && it.length() > 0 }
+        val release = runCatching { System.getProperty("os.version").orEmpty().trim() }
+            .getOrDefault("")
+        CveBackendState(
+            chain = chain,
+            binaryAvailable = bundled != null,
+            binarySizeBytes = bundled?.length() ?: 0,
+            kernelRelease = release,
+            kernelWhitelisted = CveBackendCatalog.kernelWhitelisted(chain, release),
+            /* The app cannot read ro.product.device without a shell; the
+             * authoritative device check runs in the UserService. */
+            deviceWhitelisted = null,
+            payloadImported = payload != null,
+            payloadSizeBytes = payload?.length() ?: 0,
+        )
+    }
+
+    override suspend fun importCvePayload(chain: ExploitChain, uri: String): String? =
+        withContext(Dispatchers.IO) {
+            val target = File(filesDir, CveBackendCatalog.payloadFileName(chain))
+            appContext.contentResolver.openInputStream(uri.toUri())?.use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            } ?: throw IOException("cannot open $uri")
+            if (target.length() < 1024) {
+                target.delete()
+                throw IOException("file too small to be a KSU kernel module image")
+            }
+            target.name
+        }
+
+    override suspend fun removeCvePayload(chain: ExploitChain) = withContext(Dispatchers.IO) {
+        File(filesDir, CveBackendCatalog.payloadFileName(chain)).delete()
+        runCatching { shizukuRunner.clearCvePayload(CveBackendCatalog.EXPLOIT_ID.getValue(chain)) {} }
+        Unit
+    }
+
+    override suspend fun runExploitAsCveBackend(
+        chain: ExploitChain,
+        onLog: (String) -> Unit,
+    ): Int {
+        val exploitId = CveBackendCatalog.EXPLOIT_ID[chain]
+            ?: run {
+                onLog("<c> error: no backend configured for chain $chain")
+                return 1
+            }
+        val payload = File(filesDir, CveBackendCatalog.payloadFileName(chain))
+            .takeIf { it.isFile && it.length() > 0 }
+        val managerApk = managerApkPath()
+        if (managerApk == null) {
+            onLog("<c> warning: no manager APK found; the chain runs without ksud handoff")
+        }
+        resetRunState()
+        return shizukuRunner.runCveBackend(
+            exploitId = exploitId,
+            managerApk = managerApk,
+            ksudEntry = ksudLibraryChoice(),
+            managerPackage = selectedManagerPackage(),
+            payloadFile = payload,
             onLog = onLog,
         )
     }

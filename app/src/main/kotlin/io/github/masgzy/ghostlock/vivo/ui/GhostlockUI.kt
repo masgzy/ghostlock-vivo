@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import io.github.masgzy.ghostlock.vivo.R
 import io.github.masgzy.ghostlock.vivo.data.ManagerScanner
 import io.github.masgzy.ghostlock.vivo.domain.model.CpuPair
+import io.github.masgzy.ghostlock.vivo.domain.model.CveBackendState
 import io.github.masgzy.ghostlock.vivo.domain.model.ExecutionFieldValue
 import io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain
 import io.github.masgzy.ghostlock.vivo.domain.model.KsudLibraryEntry
@@ -199,8 +200,12 @@ data class GhostlockUiState(
     val managerCandidates: List<ManagerScanner.Candidate> = emptyList(),
     val selectedManagerPackage: String? = null,
     val managerPickerVisible: Boolean = false,
-    /** Selected exploit chain (CVE-2026-43499 native / CVE-2026-98260 t98260). */
+    /** Selected exploit chain (43499 native / 98260 t98260 / 99491 / 64560). */
     val exploitChain: ExploitChain = ExploitChain.GHOSTLOCK,
+    /** Vendored ChaYeWuu backend state (WACOM_UAF / PRAGUE_64560 only). */
+    val cveBackend: CveBackendState? = null,
+    /** Vendored backend config screen (payload import + gate status). */
+    val cveConfigVisible: Boolean = false,
     /** lib/arm64-v8a entries of the selected manager APK. */
     val ksudEntries: List<KsudLibraryEntry> = emptyList(),
     val ksudPickerVisible: Boolean = false,
@@ -246,6 +251,8 @@ data class DebugProbe(
     val commandRes: Int = 0,
     /** Packaged jniLib name of a vendored PoC probe (null = shell command). */
     val binary: String? = null,
+    /** Optional single argument string passed to a binary probe. */
+    val args: String? = null,
 )
 
 /** Last outcome of one debug probe: streaming while running, then the
@@ -293,6 +300,12 @@ interface GhostlockActions {
     fun onKsudLibrarySelected(entry: String?)
     fun onOpenTimerRootConfig()
     fun onCloseTimerRootConfig()
+    /** Vendored ChaYeWuu backend (WACOM_UAF / PRAGUE_64560) config screen. */
+    fun onOpenCveConfig()
+    fun onCloseCveConfig()
+    fun onPickCvePayload()
+    fun onImportCvePayload(uri: String)
+    fun onRemoveCvePayload()
     fun onOpenTimerRootLoadConfig()
     fun onCloseTimerRootLoadConfig()
     /** 加载配置 → 指定加载：radio 列表（自动 + 存档表）。 */
@@ -392,6 +405,7 @@ internal sealed interface GhostlockScreen : NavKey {
     data object TimerRootTablePicker : GhostlockScreen
     data object TimerRootEdit : GhostlockScreen
     data object TimerRootDocs : GhostlockScreen
+    data object CveConfig : GhostlockScreen
     data object Debug : GhostlockScreen
 }
 
@@ -408,6 +422,10 @@ internal fun navigationPath(state: GhostlockUiState): List<GhostlockScreen> {
         }
         if (state.timerRootEditVisible) path += GhostlockScreen.TimerRootEdit
         if (state.timerRootDocsVisible) path += GhostlockScreen.TimerRootDocs
+        return path
+    }
+    if (state.cveConfigVisible && !state.advancedScreenVisible) {
+        path += GhostlockScreen.CveConfig
         return path
     }
     if (!state.advancedScreenVisible) return path
@@ -428,6 +446,10 @@ internal fun navigationPath(state: GhostlockUiState): List<GhostlockScreen> {
         }
         if (state.timerRootEditVisible) path += GhostlockScreen.TimerRootEdit
         if (state.timerRootDocsVisible) path += GhostlockScreen.TimerRootDocs
+        return path
+    }
+    if (state.cveConfigVisible) {
+        path += GhostlockScreen.CveConfig
         return path
     }
     if (!state.parametersVisible) return path
@@ -474,6 +496,7 @@ private fun closeScreen(screen: GhostlockScreen, actions: GhostlockActions) {
         GhostlockScreen.TimerRootTablePicker -> actions.onCloseTimerRootTablePicker()
         GhostlockScreen.TimerRootEdit -> actions.onCloseTimerRootEdit()
         GhostlockScreen.TimerRootDocs -> actions.onCloseTimerRootDocs()
+        GhostlockScreen.CveConfig -> actions.onCloseCveConfig()
         GhostlockScreen.Debug -> actions.onCloseDebug()
     }
 }
@@ -562,6 +585,9 @@ internal fun GhostlockApp(
                     }
                     entry<GhostlockScreen.TimerRootDocs>(swipeDismiss = swipeBack) {
                         TimerRootDocsScreen(onBack = actions::onCloseTimerRootDocs)
+                    }
+                    entry<GhostlockScreen.CveConfig>(swipeDismiss = swipeBack) {
+                        CveBackendConfigScreen(state = state, actions = actions)
                     }
                     entry<GhostlockScreen.Debug>(swipeDismiss = swipeBack) {
                         DebugScreen(state = state, actions = actions)
@@ -1049,18 +1075,28 @@ private fun MainContent(
             )
         }
         item(key = "run") {
-            /* Chain-aware run gate: the 98260 chain runs the staged t98260
-             * through Shizuku in the shell domain (tracefs is unreadable from
-             * an untrusted_app), so without a READY Shizuku the button stays
-             * grey and the overlay explains the gate instead of letting the
-             * run fail inside the runner. */
-            val timerRootChain = state.exploitChain == ExploitChain.TIMER_ROOT
+            /* Chain-aware run gate: the 98260/99491/64560 chains run a staged
+             * external core through Shizuku in the shell domain (tracefs /
+             * /dev/uhid are unreadable from an untrusted_app), so without a
+             * READY Shizuku the button stays grey and the overlay explains
+             * the gate instead of letting the run fail inside the runner.
+             * The vendored ChaYeWuu cores additionally require the exact
+             * hardcoded kernel build — the authoritative check runs
+             * shell-side, this is the preview. */
+            val externalChain = state.exploitChain != ExploitChain.GHOSTLOCK
+            val externalSupported = when (state.exploitChain) {
+                ExploitChain.TIMER_ROOT ->
+                    state.timerRootBinaryAvailable
+                ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 ->
+                    state.cveBackend?.let { it.binaryAvailable && it.kernelWhitelisted } == true
+                ExploitChain.GHOSTLOCK -> true
+            }
             val shizukuReady = state.shizukuEnabled &&
                     state.shizukuStatus == ShizukuStatus.READY
             RunButton(
                 running = state.running,
-                supported = if (timerRootChain) {
-                    state.timerRootBinaryAvailable && shizukuReady
+                supported = if (externalChain) {
+                    externalSupported && shizukuReady
                 } else {
                     state.kernelSupported &&
                             state.executionHasProfile &&
@@ -1070,10 +1106,10 @@ private fun MainContent(
                 profileValid = state.profileInvalidPaths.isEmpty(),
                 labelRes = R.string.action_run,
                 onClick = actions::onRun,
-                onBlockedClick = if (timerRootChain) {
-                    actions::onOpenTimerRootConfig
-                } else {
-                    actions::onProfileInvalid
+                onBlockedClick = when (state.exploitChain) {
+                    ExploitChain.TIMER_ROOT -> actions::onOpenTimerRootConfig
+                    ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 -> actions::onOpenCveConfig
+                    ExploitChain.GHOSTLOCK -> actions::onProfileInvalid
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1089,31 +1125,33 @@ private fun ControlPanel(
 ) {
     Column(modifier = modifier) {
         ActivationStatusCard(
-            /* Chain-aware: with TimerRoot selected the card reports and opens
-             * the 98260 configuration instead of the Ghostlock profile flow. */
-            supported = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
-                state.timerRootBinaryAvailable
-            } else {
-                state.kernelSupported
+            /* Chain-aware: with an external chain selected the card reports
+             * that chain's readiness and opens its configuration instead of
+             * the Ghostlock profile flow. */
+            supported = when (state.exploitChain) {
+                ExploitChain.TIMER_ROOT -> state.timerRootBinaryAvailable
+                ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 ->
+                    state.cveBackend?.let { it.binaryAvailable && it.kernelWhitelisted } == true
+                ExploitChain.GHOSTLOCK -> state.kernelSupported
             },
-            profileAvailable = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
-                state.timerRootSymsRelease != null
-            } else {
-                state.executionHasProfile
+            profileAvailable = when (state.exploitChain) {
+                ExploitChain.TIMER_ROOT -> state.timerRootSymsRelease != null
+                ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 -> true
+                ExploitChain.GHOSTLOCK -> state.executionHasProfile
             },
-            profileValid = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
-                true
-            } else {
+            profileValid = if (state.exploitChain == ExploitChain.GHOSTLOCK) {
                 state.profileInvalidPaths.isEmpty()
+            } else {
+                true
             },
             shizukuEnabled = state.shizukuEnabled,
             shizukuStatus = state.shizukuStatus,
             recommendShizuku = state.recommendShizuku,
             timerRootChain = state.exploitChain == ExploitChain.TIMER_ROOT,
-            onParametersClick = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
-                actions::onOpenTimerRootConfig
-            } else {
-                actions::onOpenParameters
+            onParametersClick = when (state.exploitChain) {
+                ExploitChain.TIMER_ROOT -> actions::onOpenTimerRootConfig
+                ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 -> actions::onOpenCveConfig
+                ExploitChain.GHOSTLOCK -> actions::onOpenParameters
             },
             onShizukuClick = actions::onStatusClick,
             modifier = Modifier.fillMaxWidth(),
@@ -1145,15 +1183,18 @@ private fun ControlPanel(
                 )
             }
             /* 漏洞利用链:Ghostlock(CVE-2026-43499) 原生管线 / TimerRoot
-             * (CVE-2026-98260) 外部 t98260 二进制。置于 CPU 核心组上方:
-             * 链的选择决定了下方哪些配置项有意义。 */
+             * (CVE-2026-98260) 外部 t98260 二进制 / WacomUAF (CVE-2026-99491)
+             * 与 Prague (CVE-2026-64560) vendored ChaYeWuu 内核。置于 CPU
+             * 核心组上方: 链的选择决定了下方哪些配置项有意义。 */
             OverlaySpinnerPreference(
                 title = stringResource(R.string.exploit_chain_label),
                 items = listOf(
                     DropdownItem(icon = null, title = stringResource(R.string.exploit_chain_ghostlock)),
                     DropdownItem(icon = null, title = stringResource(R.string.exploit_chain_timerroot)),
+                    DropdownItem(icon = null, title = stringResource(R.string.exploit_chain_wacomuaf)),
+                    DropdownItem(icon = null, title = stringResource(R.string.exploit_chain_prague64560)),
                 ),
-                selectedIndex = if (state.exploitChain == ExploitChain.TIMER_ROOT) 1 else 0,
+                selectedIndex = state.exploitChain.ordinal,
                 onSelectedIndexChange = actions::onExploitChainSelected,
             )
             /* TimerRoot 配置: always reachable from the main page so the
@@ -1169,6 +1210,20 @@ private fun ControlPanel(
                     },
                 ),
                 onClick = actions::onOpenTimerRootConfig,
+            )
+            /* Vendored ChaYeWuu backends: payload import + gate status,
+             * always reachable for the same reason. */
+            ArrowPreference(
+                title = stringResource(R.string.cve_config_title),
+                summary = stringResource(
+                    when {
+                        state.cveBackend == null -> R.string.cve_config_summary_idle
+                        !state.cveBackend.binaryAvailable -> R.string.cve_config_missing_binary
+                        !state.cveBackend.kernelWhitelisted -> R.string.cve_config_kernel_mismatch
+                        else -> R.string.cve_config_ready
+                    },
+                ),
+                onClick = actions::onOpenCveConfig,
             )
             if (state.cpuPairLabels.isNotEmpty()) {
                 val customPair = state.customCpuPair

@@ -56,7 +56,7 @@ private const val OverwriteSummaryLimit = 12
 enum class DocumentRequest {
     ImportOffsetsHocon, ImportOffsetsJson, BootImage, XblImage, PayloadImage, UefiImage,
     VendorBootImage, TimerRootBinary, TimerRootSyms, TimerRootOtaZip, TimerRootImage,
-    TimerRootPayload,
+    TimerRootPayload, CvePayload,
 }
 
 /** Options offered by the attachment step, in display order. The step is a
@@ -105,6 +105,8 @@ class GhostlockViewModel(
     private var timerRootUrlPending = false
     /** Staged uri for the binary-import confirm dialog (shell-uid warning). */
     private var pendingBinaryImportUri: String? = null
+    /** Whether pendingBinaryImportUri is the t98260 binary or a CVE-backend .ko. */
+    private var pendingBinaryImportIsCvePayload = false
     /* Queued vendor_boot request, shown once the current dialog closes. */
     private var vendorBootPromptPending = false
     private var vendorBootImported = false
@@ -125,6 +127,7 @@ class GhostlockViewModel(
         }
         viewModelScope.launch {
             refreshSnapshot()
+            refreshCveBackendState()
             applyRecommendedShizuku()
             maybeSuggestShizukuForW3()
         }
@@ -170,24 +173,44 @@ class GhostlockViewModel(
     }
 
     /**
-     * The fixed debug probe catalog (no custom commands): general environment,
-     * per-chain prerequisites and the leak primitives the woshigenm CVEs use.
+     * The fixed debug probe catalog (no custom commands), grouped per CVE so
+     * each exploit family's prerequisites can be diagnosed in isolation:
+     * general environment, per-chain prerequisites, the vendored leak
+     * primitives and the vendored ChaYeWuu backends' gates.
      */
     private fun debugProbeCatalog(): List<DebugProbe> = listOf(
+        /* ---- 通用环境 ------------------------------------------------ */
         DebugProbe("uname", R.string.debug_probe_uname, R.string.debug_probe_group_general, R.string.debug_probe_uname_cmd),
         DebugProbe("id", R.string.debug_probe_id, R.string.debug_probe_group_general, R.string.debug_probe_id_cmd),
         DebugProbe("selinux", R.string.debug_probe_selinux, R.string.debug_probe_group_general, R.string.debug_probe_selinux_cmd),
         DebugProbe("vr", R.string.debug_probe_vr, R.string.debug_probe_group_general, R.string.debug_probe_vr_cmd),
+        /* ---- CVE-2026-43499 GhostLock --------------------------------- */
         DebugProbe("perf_paranoid", R.string.debug_probe_perf_paranoid, R.string.debug_probe_group_43499, R.string.debug_probe_perf_paranoid_cmd),
         DebugProbe("kallsyms", R.string.debug_probe_kallsyms, R.string.debug_probe_group_43499, R.string.debug_probe_kallsyms_cmd),
+        /* ---- CVE-2026-98260 TimerRoot --------------------------------- */
         DebugProbe("tracefs", R.string.debug_probe_tracefs, R.string.debug_probe_group_98260, R.string.debug_probe_tracefs_cmd),
         DebugProbe("timers", R.string.debug_probe_timers, R.string.debug_probe_group_98260, R.string.debug_probe_timers_cmd),
-        DebugProbe("perf_open", R.string.debug_probe_perf_open, R.string.debug_probe_group_leak, R.string.debug_probe_perf_open_cmd),
-        DebugProbe("uhid", R.string.debug_probe_uhid, R.string.debug_probe_group_leak, R.string.debug_probe_uhid_cmd),
-        /* Vendored woshigenm PoC binaries (MIT): the 98937 perf callchain
-         * KASLR leak and the 98499 wacom ToolSerial OOB read. */
-        DebugProbe("perf98937", R.string.debug_probe_98937_title, R.string.debug_probe_group_leak, binary = "libperfprobe.so"),
-        DebugProbe("wacom98499", R.string.debug_probe_98499_title, R.string.debug_probe_group_leak, binary = "libwacomprobe.so"),
+        /* ---- CVE-2026-98937 perf 调用栈泄漏（KASLR oracle，链组件） ---- */
+        DebugProbe("perf_open", R.string.debug_probe_perf_open, R.string.debug_probe_group_98937, R.string.debug_probe_perf_open_cmd),
+        DebugProbe("perf98937", R.string.debug_probe_98937_title, R.string.debug_probe_group_98937, binary = "libperfprobe.so"),
+        /* ---- CVE-2026-98499 wacom ToolSerial 越界读（链组件） ---------- */
+        DebugProbe("uhid", R.string.debug_probe_uhid, R.string.debug_probe_group_98499, R.string.debug_probe_uhid_cmd),
+        DebugProbe("wacom98499", R.string.debug_probe_98499_title, R.string.debug_probe_group_98499, binary = "libwacomprobe.so"),
+        /* ---- CVE-2026-99491 JANUS-KSU（wacom HID 兄弟 UAF，backend） --- */
+        DebugProbe("uhid_99491", R.string.debug_probe_uhid_99491, R.string.debug_probe_group_99491, R.string.debug_probe_wacom_cmd),
+        DebugProbe("wacomdrv", R.string.debug_probe_wacomdrv, R.string.debug_probe_group_99491, R.string.debug_probe_wacomdrv_cmd),
+        /* ---- CVE-2026-99489 wacom 兄弟读 oracle（链组件，同族前提）----- */
+        DebugProbe("wacomaudit", R.string.debug_probe_wacomaudit, R.string.debug_probe_group_99489, R.string.debug_probe_wacomdrv_cmd),
+        /* ---- CVE-2026-64560 Prague-KSU（posix-cpu-timers，backend）---- */
+        DebugProbe("timer_env", R.string.debug_probe_timer_env, R.string.debug_probe_group_64560, R.string.debug_probe_timer_env_cmd),
+        /* --preflight: fingerprint/uhid/cpu gates, no race, no kernel writes */
+        DebugProbe("prague64560", R.string.debug_probe_64560_title, R.string.debug_probe_group_64560, binary = "libprague64560.so", args = "--preflight"),
+        /* ---- CVE-2026-53361 AF_UNIX GC UAF（探测内核范围与 unix 状态）-- */
+        DebugProbe("unixgc", R.string.debug_probe_unixgc, R.string.debug_probe_group_53361, R.string.debug_probe_unix_cmd),
+        /* ---- CVE-2026-43284 DirtyFrag（xfrm/ESP 页缓存污写前提）------- */
+        DebugProbe("xfrm", R.string.debug_probe_xfrm, R.string.debug_probe_group_43284, R.string.debug_probe_xfrm_cmd),
+        /* ---- CVE-2026-99233 tracefs 合成事件（读原语前提）------------- */
+        DebugProbe("synth", R.string.debug_probe_synth, R.string.debug_probe_group_99233, R.string.debug_probe_synth_cmd),
     )
 
     fun onRunDebugProbe(id: String) {
@@ -203,7 +226,7 @@ class GhostlockViewModel(
         }
         viewModelScope.launch(Dispatchers.IO) {
             val exit = if (probe.binary != null) {
-                repository.runDebugBinaryProbe(probe.binary, useShizuku) { line ->
+                repository.runDebugBinaryProbe(probe.binary, probe.args, useShizuku) { line ->
                     appendProbeOutput(id, line)
                 }
             } else {
@@ -1015,10 +1038,13 @@ class GhostlockViewModel(
     /* ---- exploit chain (Ghostlock / TimerRoot) ---- */
 
     fun onExploitChainSelected(index: Int) {
-        val chain = if (index == 1) ExploitChain.TIMER_ROOT else ExploitChain.GHOSTLOCK
+        val chain = ExploitChain.entries.getOrElse(index) { ExploitChain.GHOSTLOCK }
         repository.setExploitChain(chain)
         mutableState.update { it.copy(exploitChain = chain) }
-        viewModelScope.launch(Dispatchers.IO) { refreshTimerRootState() }
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshTimerRootState()
+            refreshCveBackendState()
+        }
     }
 
     fun onOpenKsudLibraryPicker() {
@@ -1324,6 +1350,71 @@ class GhostlockViewModel(
         mutableState.update { it.copy(timerRootAllowAnyKernel = enabled) }
     }
 
+    /* ---- vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560) ---- */
+
+    fun onOpenCveConfig() {
+        viewModelScope.launch(Dispatchers.IO) { refreshCveBackendState() }
+        mutableState.update { it.copy(cveConfigVisible = true) }
+    }
+
+    fun onCloseCveConfig() {
+        mutableState.update { it.copy(cveConfigVisible = false) }
+    }
+
+    private suspend fun refreshCveBackendState() {
+        val chain = state.value.exploitChain
+        val backend = if (chain == ExploitChain.WACOM_UAF || chain == ExploitChain.PRAGUE_64560) {
+            runCatching { repository.cveBackendState(chain) }.getOrNull()
+        } else {
+            null
+        }
+        mutableState.update { it.copy(cveBackend = backend) }
+    }
+
+    fun onPickCvePayload() {
+        send(GhostlockEffect.PickDocument(DocumentRequest.CvePayload))
+    }
+
+    /** The .ko payload runs shell-side as a kernel module image; the same
+     * untrusted-file hazard as the t98260 import, so it shares the confirm. */
+    fun onImportCvePayload(uri: String) {
+        pendingBinaryImportUri = uri
+        pendingBinaryImportIsCvePayload = true
+        mutableState.update {
+            it.copy(
+                dialogVisible = true,
+                dialogType = DialogType.CONFIRM,
+                dialogTitleRes = R.string.binary_import_confirm_title,
+                dialogMessageRes = R.string.cve_payload_confirm_message,
+                dialogConfirmLabelRes = R.string.binary_import_confirm_anyway,
+                dialogDangerConfirm = true,
+            )
+        }
+    }
+
+    private fun importCvePayloadAfterConfirm(uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.importCvePayload(state.value.exploitChain, uri) }
+                .onSuccess {
+                    appendLog("CVE backend KSU module payload imported")
+                    refreshCveBackendState()
+                    send(GhostlockEffect.Toast(R.string.cve_payload_imported))
+                }
+                .onFailure {
+                    appendLog("CVE backend payload import failed: ${it.message}")
+                    send(GhostlockEffect.Toast(R.string.cve_payload_invalid))
+                }
+        }
+    }
+
+    fun onRemoveCvePayload() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.removeCvePayload(state.value.exploitChain)
+            appendLog("CVE backend payload removed")
+            refreshCveBackendState()
+        }
+    }
+
     /** Post-escalation convenience: auto-open the root manager when a chain
      * finishes successfully. Both chains consult the same preference. */
     fun toggleLaunchManagerOnSuccess(enabled: Boolean) {
@@ -1383,9 +1474,18 @@ class GhostlockViewModel(
 
     private fun runExploit() {
         val snapshot = kernelSnapshot ?: return
-        if (repository.exploitChain() == ExploitChain.TIMER_ROOT) {
-            runTimerRoot()
-            return
+        when (repository.exploitChain()) {
+            ExploitChain.TIMER_ROOT -> {
+                runTimerRoot()
+                return
+            }
+
+            ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 -> {
+                runCveBackend()
+                return
+            }
+
+            ExploitChain.GHOSTLOCK -> Unit
         }
         if (!snapshot.kernelSupported) {
             if (beginOperation()) {
@@ -1495,6 +1595,96 @@ class GhostlockViewModel(
                         )
                         onOpenTimerRootConfig()
                     }
+                }
+            } finally {
+                endOperation()
+                send(GhostlockEffect.KeepScreenAwake(false))
+            }
+        }
+    }
+
+    /**
+     * Vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560): always
+     * Shizuku. The kernel/device whitelist preview lives in CveBackendState
+     * (it decides whether the run button lights up); the authoritative gate
+     * re-runs shell-side right before the core is staged. Both cores
+     * hardcode the prague 6.12.69 build's offsets with no runtime self-heal,
+     * so there is deliberately no override switch anywhere.
+     */
+    private fun runCveBackend() {
+        val backend = state.value.cveBackend
+        val chain = state.value.exploitChain
+        if (backend == null || !backend.binaryAvailable) {
+            send(GhostlockEffect.Toast(R.string.cve_config_missing_binary))
+            onOpenCveConfig()
+            return
+        }
+        if (!backend.kernelWhitelisted) {
+            send(GhostlockEffect.Toast(R.string.cve_gate_kernel_mismatch))
+            onOpenCveConfig()
+            return
+        }
+        val shizukuStatus = kernelSnapshot?.shizukuStatus ?: ShizukuStatus.NOT_RUNNING
+        if (shizukuStatus != ShizukuStatus.READY) {
+            when (shizukuStatus) {
+                ShizukuStatus.NOT_RUNNING -> {
+                    send(GhostlockEffect.Toast(R.string.cve_needs_shizuku))
+                    send(GhostlockEffect.OpenShizuku)
+                }
+                ShizukuStatus.PERMISSION_REQUIRED -> repository.requestShizukuPermission()
+                ShizukuStatus.NOT_REQUIRED, ShizukuStatus.READY -> Unit
+            }
+            return
+        }
+        if (!beginOperation()) return
+        send(GhostlockEffect.KeepScreenAwake(true))
+        appendLog(
+            "==== start " + when (chain) {
+                ExploitChain.WACOM_UAF -> "WacomUAF (CVE-2026-99491 / JANUS-KSU)"
+                ExploitChain.PRAGUE_64560 -> "Prague64560 (CVE-2026-64560 / Prague-KSU)"
+                else -> "CveBackend"
+            } + " ===="
+        )
+        if (backend.payloadImported) {
+            appendLog("KSU module payload staged (${backend.payloadSizeBytes} bytes)")
+        } else {
+            appendLog(
+                "note: no KSU module payload imported — the chain will reach uid 0 " +
+                    "but cannot late-load the manager (see the backend config)",
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val logTail = StringBuilder()
+                val code = repository.runExploitAsCveBackend(chain) { line ->
+                    logTail.append(line).append('\n')
+                    appendLog(line)
+                }
+                /* Same honest-verdict rule as the TimerRoot chain: the exit
+                 * code alone is not the result. 99491 prints KSU_STATE
+                 * READY / KSU_REBOOT_REQUIRED; 64560 prints STAGE8 / KSU_LOAD
+                 * markers. A refusal (kernel gate) exits 2. */
+                val gateRefused = code == 2 || logTail.contains("refusing to run")
+                val ksuReady = logTail.contains("KSU_STATE READY")
+                val rootGained = logTail.contains("ROOT_CHILD_HOLD_PASS") ||
+                    logTail.contains("提权成功") ||
+                    (code == 0 && logTail.contains("uid=0"))
+                appendLog(
+                    when {
+                        gateRefused -> "result: backend refused this device (kernel/device gate)"
+                        ksuReady -> "result: chain completed, KSU module resident"
+                        rootGained -> "result: root gained; KSU module did not load (exit code=$code)"
+                        code == 0 -> "result: chain ended (exit code=0) without any root marker"
+                        else -> "result: chain failed (exit code=$code)"
+                    }
+                )
+                appendLog("exit code=$code")
+                when {
+                    ksuReady -> maybeLaunchRootManager()
+                    rootGained -> appendLog(
+                        "hint: import the matching manager's .ko in the backend config and reboot " +
+                            "before retrying (a rerun without a reboot reads freed memory)",
+                    )
                 }
             } finally {
                 endOperation()
@@ -1787,6 +1977,7 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootOtaZip -> parseTimerRootPackage(uri)
             DocumentRequest.TimerRootPayload -> parseTimerRootPackage(uri)
             DocumentRequest.TimerRootImage -> stageTimerRootBoot(uri)
+            DocumentRequest.CvePayload -> onImportCvePayload(uri)
             DocumentRequest.ImportOffsetsHocon, DocumentRequest.ImportOffsetsJson -> Unit
         }
     }
@@ -1807,6 +1998,7 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootOtaZip -> uris.firstOrNull()?.let(::parseTimerRootPackage)
             DocumentRequest.TimerRootPayload -> uris.firstOrNull()?.let(::parseTimerRootPackage)
             DocumentRequest.TimerRootImage -> uris.firstOrNull()?.let(::stageTimerRootBoot)
+            DocumentRequest.CvePayload -> uris.firstOrNull()?.let(::onImportCvePayload)
         }
     }
 
@@ -1857,8 +2049,11 @@ class GhostlockViewModel(
         timerRootUrlPending = false
         val binaryImport = pendingBinaryImportUri
         pendingBinaryImportUri = null
+        val binaryImportIsCve = pendingBinaryImportIsCvePayload
+        pendingBinaryImportIsCvePayload = false
         dismissDialog(clearConfirmation = false)
         when {
+            binaryImport != null && binaryImportIsCve -> importCvePayloadAfterConfirm(binaryImport)
             binaryImport != null -> importTimerRootBinaryAfterConfirm(binaryImport)
             renameTarget != null -> renameUserProfile(renameTarget, value)
             timerRootUrl -> parseTimerRootUrl(value)

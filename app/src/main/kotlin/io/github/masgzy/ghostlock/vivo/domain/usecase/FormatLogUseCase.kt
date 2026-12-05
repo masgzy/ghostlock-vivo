@@ -15,6 +15,7 @@ class FormatLogUseCase {
             .removePrefix("<s> ")
             .removePrefix("<k> ")
             .removePrefix("<t> ")
+            .removePrefix("<c> ")
         val tone = when {
             text.startsWith("<->") -> LogTone.Error
             text.startsWith("<b>") ->
@@ -33,6 +34,10 @@ class FormatLogUseCase {
              * t98260 output arrives raw and colors itself through the marker
              * rules below, exactly like the GhostLock native log. */
             text.startsWith("<t>") -> if (looksLikeError(tagged)) LogTone.Error else LogTone.TimerRoot
+            /* Vendored ChaYeWuu backend chains (<c>): same color family as the
+             * TimerRoot chain so the external-core runs stay distinguishable
+             * from the Ghostlock native stages. */
+            text.startsWith("<c>") -> if (looksLikeError(tagged)) LogTone.Error else LogTone.TimerRoot
             tagged.startsWith("result:") -> resultTone(tagged)
             isWriteRound(message) -> if (marker == '-' || marker == '!') LogTone.Error else LogTone.Progress
             marker == '+' -> LogTone.Success

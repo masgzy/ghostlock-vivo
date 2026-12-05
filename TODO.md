@@ -4,6 +4,19 @@
 
 ## 高优先
 
+- [ ] **99491/64560 后端真机回归**（持有 K90 Max prague / yili / dada / blazer 任一设备时）：
+  后端切换 → 运行（无 .ko 载荷路径：确认 uid0 + 「管理器无法接管」提示）→ 导入
+  kernelsu-prague.ko 后整链（KSU_STATE READY、su 可用）；确认非白名单内核（如
+  PD2352C 6.1.145）在 shell 侧被拒绝（exit 2、无任何 staging）；64560 preflight
+  探测输出 TARGET_PROFILE_GATE_PASS。
+- [ ] **PD2156（vivo Y76s）4.14 profile 阻塞项**：barmxds6ch/ghostlock-pd2156 的
+  target.h 为 GENERATED DRAFT，需补齐五个 slide 泄漏偏移（SLIDE_LOGGERS_0_1 /
+  SLIDE_NFULNL_LOGGER / SLIDE_RANDOM_BOOT_ID_DATA / SLIDE_SYSCTL_BOOTID / 
+  SLIDE_ROOT_TASK_GROUP，均为 TODO=0xDEAD0000）——__rela_dyn + 反汇编推导后才能
+  建表；waiter_shift=6（OPPO schema 语义）与本引擎 pselect_waiter_shift 的映射
+  也需按 4.14 fd_set 布局重新核对。xiaobright/ghostlock-hlk-al00（4.14.116 成功）
+  为独立引擎，仅可作机制参考（slide=rt−fair_sched_class 低 32 位、init_cred 写
+  后 leaf-zero 恢复副作用修复），不能产出本引擎锚点。
 - [ ] **98260 真机回归**（Shizuku 链全流程）：内置 6.1.145 表 + 用户导入表两条路径都跑一遍，确认
   `[+] fake chain complete` 判定、APatch/FolkPatch 管理器交接（`stageKsud` 新路径）与
   Shizuku 未就绪置灰按钮的表现。11-28 第二轮真机（16.2.17.0）已确认：泄漏窗口

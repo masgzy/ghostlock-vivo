@@ -24,6 +24,20 @@ interface IGhostlockUserService {
     void runProbe(String command, IGhostlockCallback callback) = 7;
     /* Debug-mode probe execution of a vendored PoC binary: stages the file
      * (world-readable apk lib) into the shell work dir with the exec bit and
-     * runs it. Exit code arrives via onComplete. */
-    void runProbeBinary(String path, IGhostlockCallback callback) = 8;
+     * runs it. [args] is an optional single argument string (e.g.
+     * "--preflight"). Exit code arrives via onComplete. */
+    void runProbeBinary(String path, @nullable String args, IGhostlockCallback callback) = 8;
+    /* ---- Vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560) ----
+     * exploitId: "wacomuaf" | "prague64560" (see CveBackendCatalog). The
+     * kernel/device whitelist is enforced shell-side before anything is
+     * staged: these cores hardcode one kernel build's offsets, so a mismatch
+     * must be a clean refusal, never a garbage-address write. */
+    void runCveBackend(String exploitId, @nullable String managerApk, @nullable String ksudEntry, @nullable String managerPackage, IGhostlockCallback callback) = 9;
+    /* Chunked upload of the user-imported KSU module image (.ko) for the
+     * given backend; staged as <exploitId>-ko in the shell work dir and
+     * passed to the core via KSU_MODULE. */
+    void pushCvePayload(in byte[] chunk, int offset, int total, String exploitId) = 10;
+    /* Drops the shell-side imported .ko of one backend (import removed
+     * app-side, or a reconcile step before a run without a payload). */
+    void clearCvePayload(String exploitId) = 11;
 }

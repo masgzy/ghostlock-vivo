@@ -6,6 +6,68 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-06 (第六轮：CVE 后端切换 + 按 CVE 调试探测)
+
+- **应用内漏洞利用链切换扩展为四条**（主界面「漏洞利用链」下拉 + 后端配置页）：
+  - **WacomUAF（CVE-2026-99491，JANUS-KSU）**：vendored
+    [ChaYeWuu/prague-CVE-2026-99491](https://github.com/ChaYeWuu/prague-CVE-2026-99491)
+    （Apache-2.0，NOTICE 随目录分发）为 `third_party/wacomuaf` → `libwacomuaf.so`；
+    wacom HID 兄弟设备 UAF 全链，无需源码改动（`KSU_MODULE`/`KSU_LABEL`/
+    `KSUD_SRC` 注入点上游内置）。运行身份 shell（Shizuku），可信内核范围
+    3.13.8–7.3.2。
+  - **Prague64560（CVE-2026-64560，Prague-KSU）**：vendored
+    [ChaYeWuu/prague-CVE-2026-64560-OS4.0](https://github.com/ChaYeWuu/prague-CVE-2026-64560-OS4.0)
+    （Apache-2.0）为 `third_party/prague64560` → `libprague64560.so`；
+    posix-cpu-timers 非 leader exec() 竞态 UAF 全链。唯一源码改动：
+    `KSU_MODULE_PATH` 改为 `KSU_MODULE` 环境变量可覆盖（对齐 JANUS-KSU 契约），
+    其余逐字节一致；上游 fingerprint 门禁（frankel-QEMU/blazer/dada/prague）
+    原样保留，`--preflight`（无竞态、无内核写）被调试模式复用为探测。
+  - 两个后端的偏移均写死在 `6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k`
+    一个构建（上游验证设备：prague K90 Max / yili K Pad 2 / dada 小米 15 /
+    blazer Pixel）。**App 侧 + UserService shell 侧双重内核/设备白名单门禁**，
+    未匹配时在暂存任何东西之前拒绝运行，且刻意不提供绕过开关（写死偏移无
+    运行时自愈，错内核=垃圾写=panic）。
+  - KSU 模块 `.ko` 为用户导入载荷（与 t98260 二进制导入同构：SAF 导入 +
+    shell-uid 危险确认弹窗 + 分块 push + 运行时 `KSU_MODULE` 注入 + 移除时
+    shell 侧同步清理）；未导入时链仍能到 uid 0，日志明示管理器无法接管。
+  - 新 AIDL 表面：`runCveBackend` / `pushCvePayload` / `clearCvePayload`（9/10/11），
+    `runProbeBinary` 增加可选 `args` 参数（64560 preflight 探测复用）。
+- **调试模式探测按 CVE 分组**（原「泄漏原语」混合组拆分 + 新增五组）：
+  通用环境 / 43499 / 98260 / **98937**（perf_open + libperfprobe 二进制）/
+  **98499**（uhid + libwacomprobe 二进制）/ **99491**（uhid+wacom 驱动存在性、
+  驱动绑定审计）/ **99489**（同族门禁复用探测）/ **64560**（CPU/指纹/设备
+  环境 + libprague64560 `--preflight` 安全探测）/ **53361**（AF_UNIX/GC 状态）/
+  **43284**（xfrm/ESP 支持）/ **99233**（tracefs 合成事件）。全部为固定命令集，
+  en/zh 双语。
+- **评估后未集成的文档 CVE**（沿用四轮的合规/可行性判据）：
+  - CVE-2026-99233（tracefs 合成事件写）：gsymasd/Aoki-Shinshi 均为 MPL-2.0
+    可并入，但整链依赖 98499+99163 读 oracle 与设备级 tracefs 布局，无免调试
+    的独立触发器，暂以 99233 探测组前置诊断；待有真机窗口再评估。
+  - CVE-2026-53361（AF_UNIX GC UAF，6.1.141–6.1.183 覆盖 PD2352C）：woshigenm
+    原版 GPL-2.0-only 不可并入；Aoki-Shinshi MPL-2.0 净室版为 Rust 链且
+    LKM/ksud/符号表为不随仓分发的外部件，本期仅加探测组。
+  - CVE-2026-43284/43500（DirtyFrag）：linnemanlabs/dirtyfrag-arm64（MIT）存在，
+    但 ESP 解密写需要 xfrm SA 配置路径（NET_ADMIN 域），无特权 App 不可达，
+    仅保留探测组；iQOO Neo7/Neo8 可用移植均 GPL-2.0/无许可。
+  - CVE-2026-49881（Telecom→system_server）与 CVE-2026-46242（Bad Epoll）：
+    TLPE/LSPromise/bad-epoll 均无许可证，且 49881 是框架 LPE（root 终态依赖
+    DirtyFrag 链尾）、46242 的 Android 完整利用未公开——不集成。
+  - CVE-2026-97555/89633（cifs）：四轮已评估，维持不集成（研究夹具依赖）。
+- **4.x（CVE-2026-43499）状态**：4.19 路线已在五轮内完成（PD2118C
+  `4.19.152-perf+` 内置 profile + kernel_major 校验放宽 4..6）。4.14 评估
+  barmxds6ch/ghostlock-pd2156（AGPL-3.0，vivo Y76s PD2156 4.14.186）：
+  其 target.h 自标 "GENERATED DRAFT"，slide 泄漏段五个偏移全部为
+  TODO=0xDEAD0000（作者明示禁止上机）；xiaobright/ghostlock-hlk-al00（MIT，
+  4.14.116 成功）为独立引擎设计（KernelSnitch 自研链 + 页内载荷布局偏移），
+  不产出本引擎所需的符号锚点集。**4.14 profile 仍被上游数据阻塞**，缺失项
+  已登记 TODO.md；在补齐前不发布半张表（无 slide 锚点的表会误导用户跑
+  必 panic 的链）。
+- Gradle：新增 `buildWacomUafNative`/`prepareWacomUafJniLibs` 与
+  `buildPrague64560Native`/`preparePrague64560JniLibs` 任务（与 TimerRoot 同
+  惯例：静态可执行改名 `.so` 打进 jniLibs，打包副本 strip）。APK 附带 7 个
+  native 载荷（ghostlock/extract/timerroot/perfprobe/wacomprobe/wacomuaf/
+  prague64560）。
+
 ### 2026-12-05 (第五轮：第三方致谢登记)
 
 - 新增 `ACKNOWLEDGEMENTS.md`：README「来源与许可证」之外新增的第三方引用单独登记（用哪个写哪个，没用到的不写）；首两条为 PD2118C `4.19.152-perf+` profile 的偏移交叉验证源（Linkenpro/ghostlock-pd2118c-4.19.152 Apache-2.0、stellaqwq/ghostlock-root5-pd2118c AGPL-3.0-only，仅引用事实性偏移数据）。
