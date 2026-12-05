@@ -6,6 +6,42 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-06 (第七轮：后端链 ksud late-load 自动 KSU 模块 + 固件预检 + 调试修复)
+
+- **CVE 后端（99491/64560）KSU 模块自动化 — libksud.so 同通道**：
+  - 两个 vendored 核心（Apache-2.0）新增最小 vendored 补丁 `KSU_LATELOAD_CMD`
+    （`load_kernelsu_via_lateload()`）：设置该环境变量时跳过上游
+    `finit_module(KSU_MODULE)` 路径，改为以 root 身份执行 App 暂存的交接脚本
+    （`ksud late-load --kmi ... --allow-shell ...`，与 TimerRoot/43499 链完全
+    同一通道；ksud 二进制自身内嵌与其构建配对的 kernelsu 模块，因此**无需
+    手动导入 .ko**）。未设置时行为与上游逐字节一致。
+  - UserService `runCveBackend`：未导入 .ko 且检测到 KernelSU 系管理器
+    daemon（`ManagerScanner` 同序解析，APatch apd 无 late-load 除外）时自动
+    走 late-load 交接；**导入的 .ko 始终优先**（保持上游 finit_module 路径）。
+    交接脚本生成器泛化为 `ksuHandoffScript()`（TimerRoot PAYLOAD_CMD 与
+    CVE 后端 KSU_LATELOAD_CMD 共用）。
+  - `CveBackendState` 新增 `autoLateLoadAvailable/autoLateLoadManager`
+    （App 侧预览），后端配置页载荷卡显示三态：自动（ksud late-load，来自
+    某管理器）/ 已导入（覆盖自动）/ 全无（链达 uid 0 但管理器无法接管）。
+- **CVE 后端固件预检解析**：后端配置页新增「解析固件（预检）」，支持与
+  98260 相同的三种来源——OTA 远程完整包链接 / 本地全量包（OTA zip /
+  payload.bin，原地读取不复制）/ boot.img（可附 xbl_config / uefi /
+  vendor_boot）。`parseBackendFirmware()` 复用同一 Kotlin OTA 抽取器 +
+  原生 ic-syms 抽取器（输出到临时文件，仅取 `# build=` 内核串，不动 98260
+  活表与存档）；vendor_boot 仍会暂存（vivo/iQOO vr.ko 载体）。明确说明：
+  后端核心偏移编译期写死，固件解析**不能注入偏移**，只能预检内核串是否
+  命中 6.12.69 prague 构建（匹配/不匹配通知 + 日志行）。
+- **调试模式修复**：
+  - Shizuku 授权模式「给了权限仍显示不可用」：探测前自动检查 Shizuku 状态，
+    未授权时主动弹授权框（等待最长 ~6s），服务未运行时自动拉起 Shizuku 应用；
+    探测路径补齐与主链相同的 3 次 UserService 连接重试；失败原因**写入探测
+    输出**（不再清空输出只留 toast）。
+  - 探测输出新增「复制输出」按钮（含 `$ 调用行` 一并复制）。
+  - 98937/98499 PoC 二进制在应用 uid 下 SIGSEGV（退出码 139）的原因处理：
+    运行前写入提示行（perf_event_open 受应用 seccomp 过滤、/dev/uhid 对
+    应用不可写，建议 Shizuku shell uid 2000 重跑），退出 139 后追加解释行。
+- **文案**：「关闭 vr.ko 绕过」摘要精简为一句话（详情见 README）。
+
 ### 2026-12-06 (第六轮：CVE 后端切换 + 按 CVE 调试探测)
 
 - **应用内漏洞利用链切换扩展为四条**（主界面「漏洞利用链」下拉 + 后端配置页）：

@@ -445,7 +445,7 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                 }
 
                 val handoff = File(work, "ghostlock-ksu.sh")
-                handoff.writeText(timerRootHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch))
+                handoff.writeText(ksuHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch))
                 handoff.setExecutable(true, false)
 
                 /* Preflight: a vendored core answers `t98260 info` with an
@@ -759,23 +759,49 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                 /* Optional KSU module payload: staged chunked by the runner
                  * into <exploitId>-ko. Without it both chains still reach
                  * uid 0, but the KSU late-load fails and no manager can
-                 * take over — the log says so explicitly. */
+                 * take over — unless a KernelSU-family manager daemon is
+                 * present, in which case the handoff script runs
+                 * "ksud late-load" (the libksud.so route: the daemon embeds
+                 * the module paired with its build), so no manual import
+                 * is needed. An imported .ko always wins and keeps the
+                 * upstream finit_module path. */
                 val payload = File(work, "$exploitId-ko")
                 val ksud = stageKsud(work, managerApk, ksudEntry, managerPackage, callback)
+                val daemonIsApatch = ksud?.let { ManagerScanner.isApatch(it) } ?: false
                 val managerPkg = resolveManagerPackage(managerPackage)
+                val hasPayload = payload.isFile && payload.length() > 0
+                var lateloadScript: File? = null
+                if (!hasPayload) {
+                    if (ksud != null && !daemonIsApatch) {
+                        val handoff = File(work, "cve-ksu-handoff.sh")
+                        handoff.writeText(ksuHandoffScript(work.absolutePath, safeMode = false, managerPkg, daemonIsApatch))
+                        handoff.setExecutable(true, false)
+                        lateloadScript = handoff
+                        callback.onLog("<c> KSU module: ksud late-load (auto, no .ko import needed)")
+                    } else if (daemonIsApatch) {
+                        callback.onLog(
+                            "<c> note: APatch apd has no late-load; import a matching .ko or use a KernelSU-family manager",
+                        )
+                    }
+                }
 
                 val env = buildMap<String, String> {
                     put("HOME", work.absolutePath)
                     put("TMPDIR", work.absolutePath)
-                    if (payload.isFile && payload.length() > 0) {
+                    if (hasPayload) {
                         val stagedKo = File(work, "$exploitId-ksu.ko")
                         payload.copyTo(stagedKo, overwrite = true)
                         put("KSU_MODULE", stagedKo.absolutePath)
                         callback.onLog("<c> KSU module staged (${payload.length()} bytes)")
+                    } else if (lateloadScript != null) {
+                        /* Vendored core patch: with KSU_LATELOAD_CMD set the
+                         * core skips finit_module and execs the handoff
+                         * script once its root cred lands. */
+                        put("KSU_LATELOAD_CMD", "sh '${lateloadScript.absolutePath}'")
                     } else {
                         callback.onLog(
-                            "<c> note: no KSU module payload imported — the chain will reach uid 0 " +
-                                "but cannot load the manager's kernel module (import a matching .ko first)",
+                            "<c> note: no KSU module payload imported and no KernelSU-family daemon found — the chain " +
+                                "will reach uid 0 but cannot load the manager's kernel module (import a matching .ko first)",
                         )
                     }
                     /* 99491 installs ksud itself (KSUD_SRC → /data/adb/ksud)
@@ -1008,7 +1034,14 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
      * workDir. APatch has no late-load: its daemon is only reported, and the
      * core's module wait then ends the run as failed rather than pretending.
      */
-    private fun timerRootHandoffScript(
+    /**
+     * Root-side KSU handoff, shared by the TimerRoot chain (PAYLOAD_CMD)
+     * and the CVE backends (KSU_LATELOAD_CMD vendored hook): installs the
+     * staged daemon to /data/adb/ksud and runs `ksud late-load` for the
+     * current KMI — the daemon binary embeds the kernelsu module paired
+     * with its build, so no user-imported .ko is needed.
+     */
+    private fun ksuHandoffScript(
         homeDir: String,
         safeMode: Boolean,
         managerPackage: String?,

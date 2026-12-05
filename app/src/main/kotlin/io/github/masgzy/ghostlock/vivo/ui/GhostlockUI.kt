@@ -306,6 +306,9 @@ interface GhostlockActions {
     fun onPickCvePayload()
     fun onImportCvePayload(uri: String)
     fun onRemoveCvePayload()
+    /** CVE 后端固件预检：全量包（OTA zip / payload.bin / 链接）与本地镜像。 */
+    fun onParseCveFirmwarePackage()
+    fun onParseCveFirmwareImage()
     fun onOpenTimerRootLoadConfig()
     fun onCloseTimerRootLoadConfig()
     /** 加载配置 → 指定加载：radio 列表（自动 + 存档表）。 */
@@ -363,6 +366,8 @@ interface GhostlockActions {
     fun onVrGuardDisableChanged(enabled: Boolean)
     fun onDebugShellAuthChanged(useShizuku: Boolean)
     fun onRunDebugProbe(id: String)
+    /** 复制一个探测的完整输出（含调用行）到剪贴板。 */
+    fun onCopyProbeOutput(id: String)
     /** 关于页版本号连击（5 次切换调试模式解锁状态）。 */
     fun onAboutVersionTap()
     fun onOpenParameters()

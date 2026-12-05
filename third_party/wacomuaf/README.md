@@ -14,7 +14,14 @@ Vendor 的内容：
 
 ## 本仓差异（vendored patch）
 
-**无源码改动。** 上游运行时契约已满足本 App 需要的全部注入点：
+**`KSU_LATELOAD_CMD`（libksud.so 路线）**：`main()` 新增
+`load_kernelsu_via_lateload()`（紧跟 `kernelsu_module_loaded()` 之后）；
+`KSU_LOAD` 阶段优先检查该环境变量——设置时跳过 `finit_module`，改为以
+root 身份 `system()` 执行 App 暂存的交接脚本（`ksud late-load --kmi ...`，
+与 TimerRoot/43499 链同一通道，ksud 二进制内嵌与其构建配对的 kernelsu
+模块），并以 `/proc/modules` 里出现 `kernelsu` 为成功判据；未设置时行为
+与上游完全一致（finit_module 用户导入的 .ko）。其余源码无改动。上游
+运行时契约已满足本 App 需要的全部注入点：
 
 - `KSU_MODULE`：KSU 内核模块镜像路径（App 指向用户导入的 `.ko`）；
 - `KSU_LABEL`：日志里的模块显示名；

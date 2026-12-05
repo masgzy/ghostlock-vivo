@@ -27,6 +27,7 @@ import io.github.masgzy.ghostlock.vivo.data.ota.OtaPayloadExtractor
 import io.github.masgzy.ghostlock.vivo.domain.model.OffsetImportResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileConfig
+import io.github.masgzy.ghostlock.vivo.domain.model.ShizukuStatus
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootSymsSource
 import io.github.masgzy.ghostlock.vivo.domain.model.UserProfileFile
 import io.github.masgzy.ghostlock.vivo.domain.repository.GhostlockRepository
@@ -361,6 +362,8 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         if (enabled) shizukuRunner.requestPermission()
     }
 
+    override fun shizukuStatus(): ShizukuStatus = shizukuRunner.status()
+
     override fun selectedManagerPackage(): String? =
         preferences.getString(ManagerScanner.PREF_KEY, null)?.takeIf { it.isNotBlank() }
 
@@ -610,6 +613,130 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         }
     }
 
+    /**
+     * 固件预检 for the vendored CVE backends: same decoder universe as
+     * [parseTimerRootSyms], but the extractor output goes to a throwaway
+     * file and only its `# build=` header survives — the live 98260 table,
+     * the archive and the uefi staging are never touched. A extracted
+     * vendor_boot is still staged: it is the vivo/iQOO firmware's vr.ko
+     * carrier and the native 43499 runtime reads it at run time.
+     */
+    override suspend fun parseBackendFirmware(
+        input: TimerRootSymsSource,
+        onLog: (String) -> Unit,
+    ): ParseResult = withContext(Dispatchers.IO) {
+        val binary = File(appContext.applicationInfo.nativeLibraryDir, ExtractBinaryName)
+        if (!binary.isFile) {
+            return@withContext ParseResult.Failed(1, "missing native binary: ${binary.absolutePath}")
+        }
+        return@withContext try {
+            val out = File(filesDir, "cve-firmware-syms.tmp")
+            var tempBoot: File? = null
+            var tempXbl: File? = null
+            var tempUefi: File? = null
+            var tempVendorBoot: File? = null
+            var localReader: LocalFileRangeReader? = null
+            try {
+                var bootPath: String
+                var xblPath: String? = null
+                var uefiPath: String? = null
+                var vendorBootPath: String? = null
+                when (input) {
+                    is TimerRootSymsSource.BootImage -> {
+                        bootPath = input.path
+                        xblPath = input.xblConfigPath
+                        uefiPath = input.uefiPath
+                        vendorBootPath = input.vendorBootPath
+                    }
+
+                    is TimerRootSymsSource.Url -> {
+                        onLog("parse OTA: ${input.url}")
+                        val extracted = extractPackagePartitions(
+                            url = input.url,
+                            onLog = onLog,
+                            reader = null,
+                        )
+                        bootPath = extracted.bootFile.also { tempBoot = it }.absolutePath
+                        xblPath = extracted.xblConfigFile?.also { tempXbl = it }?.absolutePath
+                        uefiPath = extracted.uefiFile?.also { tempUefi = it }?.absolutePath
+                        extracted.vendorBootFile?.let { vendorBoot ->
+                            tempVendorBoot = vendorBoot
+                            if (stageVendorBootFile(vendorBoot, onLog)) {
+                                vendorBoot.delete()
+                                tempVendorBoot = null
+                            }
+                        }
+                    }
+
+                    is TimerRootSymsSource.Package -> {
+                        val reader = LocalFileRangeReader(appContext.contentResolver, input.uri.toUri())
+                        localReader = reader
+                        val size = reader.fileLength("local")
+                        onLog("local package: ${OtaPayloadExtractor.formatSize(size ?: 0L)}")
+                        val extracted = extractPackagePartitions(
+                            url = "local",
+                            onLog = onLog,
+                            reader = reader,
+                        )
+                        bootPath = extracted.bootFile.also { tempBoot = it }.absolutePath
+                        xblPath = extracted.xblConfigFile?.also { tempXbl = it }?.absolutePath
+                        uefiPath = extracted.uefiFile?.also { tempUefi = it }?.absolutePath
+                        extracted.vendorBootFile?.let { vendorBoot ->
+                            tempVendorBoot = vendorBoot
+                            if (stageVendorBootFile(vendorBoot, onLog)) {
+                                vendorBoot.delete()
+                                tempVendorBoot = null
+                            }
+                        }
+                    }
+                }
+
+                onLog("<k> extract: $bootPath")
+                val code = runProcess(
+                    ProcessBuilder(
+                        buildList {
+                            add(binary.absolutePath)
+                            add(bootPath)
+                            xblPath?.let { add("--xbl-config"); add(it) }
+                            uefiPath?.let { add("--uefi"); add(it) }
+                            vendorBootPath?.let { add("--vendor-boot"); add(it) }
+                            addAll(
+                                listOf(
+                                    "--format", "ic-syms", "--out", out.absolutePath,
+                                    "--work-dir", filesDir.absolutePath,
+                                ),
+                            )
+                        },
+                    ).directory(filesDir).redirectErrorStream(true).apply {
+                        environment()["GHOSTLOCK_HOME"] = filesDir.absolutePath
+                        environment()["TMPDIR"] = filesDir.absolutePath
+                        environment()["HOME"] = filesDir.absolutePath
+                    },
+                    onLog = onLog,
+                    timeoutSeconds = 1800,
+                )
+                onLog("<k> extract exit code=$code")
+                if (code != 0 || !out.isFile) return@withContext ParseResult.Failed(code)
+                val release = out.readLines()
+                    .firstOrNull { it.startsWith("# build=") }
+                    ?.removePrefix("# build=")
+                    ?: return@withContext ParseResult.Failed(code, "table carries no build header")
+                ParseResult.Parsed(listOf(release), emptySet(), "cve-firmware-syms.tmp")
+            } finally {
+                out.delete()
+                tempBoot?.delete()
+                tempXbl?.delete()
+                tempUefi?.delete()
+                tempVendorBoot?.delete()
+                localReader?.close()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            ParseResult.Failed(1, error.message)
+        }
+    }
+
     /** Shared package decode for the URL and local-document sources. */
     private suspend fun extractPackagePartitions(
         url: String,
@@ -815,6 +942,15 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             .takeIf { it.isFile && it.length() > 0 }
         val release = runCatching { System.getProperty("os.version").orEmpty().trim() }
             .getOrDefault("")
+        /* App-side preview of the ksud late-load fallback: same resolution
+         * order the UserService uses shell-side (chosen manager first, then
+         * built-ins, content-probe for the name-randomized forks). APatch's
+         * apd has no late-load, so it does not enable the fallback. */
+        val daemon = ManagerScanner.resolveDaemonBinary(
+            appContext.packageManager,
+            selectedManagerPackage(),
+        )
+        val autoLateLoad = daemon != null && !ManagerScanner.isApatch(daemon)
         CveBackendState(
             chain = chain,
             binaryAvailable = bundled != null,
@@ -826,7 +962,25 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             deviceWhitelisted = null,
             payloadImported = payload != null,
             payloadSizeBytes = payload?.length() ?: 0,
+            autoLateLoadAvailable = autoLateLoad,
+            autoLateLoadManager = daemon?.let { managerLabel(it) },
         )
+    }
+
+    /** Human-readable name of the manager a resolved daemon came from;
+     * falls back to the library file name when the package is unknown. */
+    private fun managerLabel(daemon: File): String {
+        val pm = appContext.packageManager
+        for (pkg in ManagerScanner.resolvePackages(selectedManagerPackage())) {
+            val dir = runCatching { pm.getApplicationInfo(pkg, 0).nativeLibraryDir }.getOrNull()
+                ?: continue
+            if (ManagerScanner.findDaemonBinaryForPackage(pkg, dir)?.absolutePath == daemon.absolutePath) {
+                return runCatching {
+                    pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
+                }.getOrDefault(pkg)
+            }
+        }
+        return daemon.name
     }
 
     override suspend fun importCvePayload(chain: ExploitChain, uri: String): String? =

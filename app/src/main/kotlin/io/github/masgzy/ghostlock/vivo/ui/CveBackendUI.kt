@@ -118,16 +118,50 @@ internal fun CveBackendConfigScreen(
                     }
                 }
             }
+            item(key = "firmware") {
+                Card {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.cve_firmware_parse_title),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.cve_firmware_note),
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    ArrowPreference(
+                        title = stringResource(R.string.cve_firmware_package_title),
+                        summary = stringResource(R.string.cve_firmware_package_summary),
+                        onClick = actions::onParseCveFirmwarePackage,
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.cve_firmware_image_title),
+                        summary = stringResource(R.string.cve_firmware_image_summary),
+                        onClick = actions::onParseCveFirmwareImage,
+                    )
+                }
+            }
             item(key = "payload") {
                 Card {
                     Column {
                         val payloadText = when {
-                            backend == null || !backend.payloadImported ->
-                                stringResource(R.string.cve_payload_missing)
-                            else -> stringResource(
+                            backend == null -> stringResource(R.string.cve_payload_none)
+                            backend.payloadImported -> stringResource(
                                 R.string.cve_payload_present,
                                 formatCveBackendSize(backend.payloadSizeBytes),
                             )
+                            backend.autoLateLoadAvailable -> stringResource(
+                                R.string.cve_payload_auto,
+                                backend.autoLateLoadManager
+                                    ?: stringResource(R.string.cve_payload_auto_manager),
+                            )
+                            else -> stringResource(R.string.cve_payload_none)
                         }
                         Text(
                             text = stringResource(R.string.cve_payload_label),

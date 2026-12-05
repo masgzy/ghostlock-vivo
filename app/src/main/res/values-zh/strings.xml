@@ -377,7 +377,7 @@
     <string name="binary_import_confirm_anyway">仍然导入</string>
     <!-- vr.ko 绕过开关 -->
     <string name="vr_guard_disable">关闭 vr.ko 绕过</string>
-    <string name="vr_guard_disable_summary">本应用内置 vr.ko 反检测中和（W1c 全局解除 + W2b 每任务标签清除）。非 vivo/iQOO 设备通常没有 vr.ko，运行时自动探测后跳过，一般无需手动关闭。仅在非 vivo/iQOO 设备上确认该步骤异常时再开启；此开关未经其他品牌设备测试，不保证有效。</string>
+    <string name="vr_guard_disable_summary">内置 vr.ko 反检测中和（W1c + W2b）。非 vivo/iQOO 设备会自动探测并跳过，一般无需关闭。</string>
     <!-- 调试模式 -->
     <string name="debug_mode_title">调试模式</string>
     <string name="debug_mode_entry_summary">运行内置探测命令，检查当前设备对漏洞链的支持条件</string>
@@ -389,8 +389,17 @@
     <string name="debug_probe_title">内置探测命令</string>
     <string name="debug_probe_summary">固定命令集，不支持自定义；输出仅用于诊断</string>
     <string name="debug_probe_run">运行</string>
+    <string name="debug_probe_copy">复制输出</string>
+    <string name="debug_probe_copied">已复制到剪贴板</string>
     <string name="debug_probe_failed">执行失败（退出码 %1$d）</string>
     <string name="debug_probe_unavailable">当前授权方式不可用：请先启动 Shizuku 并授权本应用</string>
+    <string name="debug_probe_auth_shizuku">授权方式：Shizuku（shell uid 2000）</string>
+    <string name="debug_probe_auth_local">授权方式：应用 uid</string>
+    <string name="debug_probe_local_uid_warning">注意：应用 uid 下 perf_event_open 被 seccomp 过滤、/dev/uhid 不可写，PoC 二进制大概率直接 SIGSEGV——请开启 Shizuku 授权模式后重跑</string>
+    <string name="debug_probe_sigsegv_hint">退出码 139 = SIGSEGV：PoC 在缺权限（perf_event_open / /dev/uhid）时即崩溃属预期；请改用 Shizuku 授权模式（shell uid 2000）重跑</string>
+    <string name="debug_probe_shizuku_requesting">正在向 Shizuku 请求授权（请在弹窗中允许）</string>
+    <string name="debug_probe_shizuku_not_ready">Shizuku 不可用：未运行或未授权。未运行时请先启动 Shizuku（已尝试打开 Shizuku 应用）</string>
+    <string name="debug_probe_unavailable_note">Shizuku UserService 连接失败（已重试）；若持续出现，重启 Shizuku 后再试</string>
     <string name="debug_probe_group_general">通用环境</string>
     <string name="debug_probe_group_43499">Ghostlock（43499）支持条件</string>
     <string name="debug_probe_group_98260">TimerRoot（98260）支持条件</string>
@@ -453,9 +462,19 @@
     <string name="cve_gate_kernel_mismatch">非写死的 6.12.69 构建 — 拒绝运行</string>
     <string name="cve_gate_device">设备</string>
     <string name="cve_gate_device_shell">运行时在 shell 侧复核（权威判定）</string>
+    <string name="cve_firmware_parse_title">解析固件（预检）</string>
+    <string name="cve_firmware_package_title">解析全量包（预检）</string>
+    <string name="cve_firmware_package_summary">OTA zip / payload.bin / 远程完整包链接，本地包原地读取</string>
+    <string name="cve_firmware_image_title">解析本地镜像（预检）</string>
+    <string name="cve_firmware_image_summary">payload.bin 直接抽取，或 boot.img（可附 xbl_config / uefi / vendor_boot）</string>
+    <string name="cve_firmware_note">后端核心把偏移写死在编译期，固件解析不能注入偏移；此解析只提取内核版本并判断是否与内置偏移的 6.12.69 构建匹配。vendor_boot 仍会被暂存（vivo/iQOO 的 vr.ko 载体）。</string>
+    <string name="cve_firmware_match">固件内核与后端内置偏移匹配</string>
+    <string name="cve_firmware_mismatch">固件内核与后端内置偏移不匹配（核心仅支持 6.12.69 prague 构建）</string>
     <string name="cve_payload_label">KSU 模块载荷（.ko）</string>
-    <string name="cve_payload_missing">未导入 — 链能到 uid 0 但无法接管管理器</string>
-    <string name="cve_payload_present">已导入（%1$s）</string>
+    <string name="cve_payload_auto">未导入 .ko：运行时经 ksud late-load 自动加载内核模块（与 43499/98260 同通道，来自 %1$s）</string>
+    <string name="cve_payload_auto_manager">已安装的 KernelSU 系管理器</string>
+    <string name="cve_payload_none">未导入 .ko，且未检测到 KernelSU 系管理器 — 链能到 uid 0 但无法接管管理器</string>
+    <string name="cve_payload_present">已导入（%1$s，覆盖自动解析）</string>
     <string name="cve_payload_import">导入 KSU 模块镜像</string>
     <string name="cve_payload_import_summary">选择管理器配套的 kernelsu-*.ko（来自上游项目 payload）</string>
     <string name="cve_payload_remove">移除载荷</string>
@@ -465,5 +484,5 @@
     <string name="cve_payload_invalid">载荷被拒绝</string>
     <string name="cve_needs_shizuku">该后端需要 Shizuku（tracefs kprobe 与 /dev/uhid 均为 shell 域专属）</string>
     <string name="cve_notes_title">说明</string>
-    <string name="cve_notes_body">两个 vendored 内核（JANUS-KSU 99491 / Prague-KSU 64560，ChaYeWuu，Apache-2.0）把偏移写死在 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k 这一个构建上，上游仅验证过 prague（K90 Max）、yili（K Pad 2，仅 99491）、dada（小米 15）与 blazer（Pixel，仅 64560）。在其他内核上运行会把垃圾地址当内核对象写、直接 panic：shell 侧门禁会在暂存任何东西之前拒绝运行，且刻意不提供绕过开关。未重启就重跑会读到已释放内存——先重启。未导入 .ko 时链仍能到 uid 0，但管理器无法接管。</string>
+    <string name="cve_notes_body">两个 vendored 内核（JANUS-KSU 99491 / Prague-KSU 64560，ChaYeWuu，Apache-2.0）把偏移写死在 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k 这一个构建上，上游仅验证过 prague（K90 Max）、yili（K Pad 2，仅 99491）、dada（小米 15）与 blazer（Pixel，仅 64560）。在其他内核上运行会把垃圾地址当内核对象写、直接 panic：shell 侧门禁会在暂存任何东西之前拒绝运行，且刻意不提供绕过开关。未重启就重跑会读到已释放内存——先重启。KSU 模块默认经 ksud late-load 自动加载（与 43499/98260 同通道，无需导入 .ko）；导入 .ko 则覆盖自动路径，按上游原样 finit_module。</string>
 </resources>

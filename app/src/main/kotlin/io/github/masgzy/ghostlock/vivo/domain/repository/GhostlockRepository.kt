@@ -8,6 +8,8 @@ import io.github.masgzy.ghostlock.vivo.domain.model.OffsetCandidate
 import io.github.masgzy.ghostlock.vivo.domain.model.OffsetImportResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileConfig
+import io.github.masgzy.ghostlock.vivo.domain.model.ShizukuStatus
+import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootSymsSource
 import io.github.masgzy.ghostlock.vivo.domain.model.UserProfileFile
 
 interface GhostlockRepository {
@@ -66,6 +68,10 @@ interface GhostlockRepository {
 
     fun setShizukuEnabled(enabled: Boolean)
 
+    /** Current Shizuku binder/permission state, for callers that need the
+     * reason a probe path is unavailable (debug mode). */
+    fun shizukuStatus(): ShizukuStatus
+
     /** User-chosen manager package, or null for auto-detect. */
     fun selectedManagerPackage(): String?
 
@@ -103,7 +109,22 @@ interface GhostlockRepository {
      * uefi / vendor_boot are extracted from packages directly.
      */
     suspend fun parseTimerRootSyms(
-        input: io.github.masgzy.ghostlock.vivo.domain.model.TimerRootSymsSource,
+        input: TimerRootSymsSource,
+        onLog: (String) -> Unit = {},
+    ): io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
+
+    /**
+     * 固件预检 for the vendored CVE backends (99491/64560): extracts the
+     * kernel release string from the same input universe as
+     * [parseTimerRootSyms] — a remote full-package link, a local OTA zip /
+     * payload.bin document, or a cached boot image with optional attached
+     * sidecar images — without touching the live 98260 table. The vendored
+     * cores hardcode their offsets, so this cannot feed them parsed values;
+     * it answers one question before the user commits to a firmware:
+     * does that image's kernel match the build the cores were built for?
+     */
+    suspend fun parseBackendFirmware(
+        input: TimerRootSymsSource,
         onLog: (String) -> Unit = {},
     ): io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
 

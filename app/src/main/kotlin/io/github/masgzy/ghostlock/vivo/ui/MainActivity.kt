@@ -206,6 +206,8 @@ private fun GhostlockRoute(
             override fun onPickCvePayload() = viewModel.onPickCvePayload()
             override fun onImportCvePayload(uri: String) = viewModel.onImportCvePayload(uri)
             override fun onRemoveCvePayload() = viewModel.onRemoveCvePayload()
+            override fun onParseCveFirmwarePackage() = viewModel.onParseCveFirmwarePackage()
+            override fun onParseCveFirmwareImage() = viewModel.onParseCveFirmwareImage()
             override fun onOpenTimerRootLoadConfig() = viewModel.onOpenTimerRootLoadConfig()
             override fun onCloseTimerRootLoadConfig() = viewModel.onCloseTimerRootLoadConfig()
             override fun onOpenTimerRootTablePicker() = viewModel.onOpenTimerRootTablePicker()
@@ -269,6 +271,7 @@ private fun GhostlockRoute(
                 viewModel.onDebugShellAuthChanged(useShizuku)
 
             override fun onRunDebugProbe(id: String) = viewModel.onRunDebugProbe(id)
+            override fun onCopyProbeOutput(id: String) = viewModel.onCopyProbeOutput(id)
             override fun onAboutVersionTap() = viewModel.onAboutVersionTap()
 
             override fun onOpenParameters() = viewModel.onOpenParameters()

@@ -377,7 +377,7 @@
     <string name="binary_import_confirm_anyway">Import anyway</string>
     <!-- vr.ko bypass switch -->
     <string name="vr_guard_disable">Disable vr.ko bypass</string>
-    <string name="vr_guard_disable_summary">This app neutralizes vivo\'s vr.ko anti-root detection (W1c global disarm + W2b per-task tag clear). Non-vivo/iQOO devices usually have no vr.ko and skip the steps automatically, so manual disabling is rarely needed. Enable it only when a non-vivo/iQOO device misbehaves in these steps; the switch is untested on other brands and may not help.</string>
+    <string name="vr_guard_disable_summary">Built-in vr.ko anti-root neutralization (W1c + W2b). Non-vivo/iQOO devices probe and skip it automatically; disabling is rarely needed.</string>
     <!-- Debug mode -->
     <string name="debug_mode_title">Debug mode</string>
     <string name="debug_mode_entry_summary">Run the built-in probe commands and check this device\'s exploit-chain prerequisites</string>
@@ -389,8 +389,17 @@
     <string name="debug_probe_title">Built-in probe commands</string>
     <string name="debug_probe_summary">Fixed command set, not customizable; output is diagnostic only</string>
     <string name="debug_probe_run">Run</string>
+    <string name="debug_probe_copy">Copy output</string>
+    <string name="debug_probe_copied">Copied to clipboard</string>
     <string name="debug_probe_failed">Execution failed (exit code %1$d)</string>
     <string name="debug_probe_unavailable">The current authorization is unavailable: start Shizuku and grant this app first</string>
+    <string name="debug_probe_auth_shizuku">Authorization: Shizuku (shell uid 2000)</string>
+    <string name="debug_probe_auth_local">Authorization: app uid</string>
+    <string name="debug_probe_local_uid_warning">Note: as the app uid, perf_event_open is filtered by seccomp and /dev/uhid is not writable, so the PoC binary will likely SIGSEGV right away - switch to the Shizuku authorization mode and rerun</string>
+    <string name="debug_probe_sigsegv_hint">Exit code 139 = SIGSEGV: the PoC crashing without perf_event_open / /dev/uhid access is expected; rerun in the Shizuku authorization mode (shell uid 2000)</string>
+    <string name="debug_probe_shizuku_requesting">Requesting the Shizuku permission (tap Allow in the dialog)</string>
+    <string name="debug_probe_shizuku_not_ready">Shizuku is unavailable: not running or not granted. The Shizuku app was opened for you</string>
+    <string name="debug_probe_unavailable_note">Shizuku UserService did not connect (retried); restart Shizuku if this keeps happening</string>
     <string name="debug_probe_group_general">General environment</string>
     <string name="debug_probe_group_43499">Ghostlock (43499) prerequisites</string>
     <string name="debug_probe_group_98260">TimerRoot (98260) prerequisites</string>
@@ -453,9 +462,19 @@
     <string name="cve_gate_kernel_mismatch">not the hardcoded 6.12.69 build — refused</string>
     <string name="cve_gate_device">Device</string>
     <string name="cve_gate_device_shell">verified shell-side at run time (authoritative)</string>
+    <string name="cve_firmware_parse_title">Parse firmware (pre-check)</string>
+    <string name="cve_firmware_package_title">Parse full package (pre-check)</string>
+    <string name="cve_firmware_package_summary">OTA zip / payload.bin / remote full-package link; local packages are read in place</string>
+    <string name="cve_firmware_image_title">Parse local images (pre-check)</string>
+    <string name="cve_firmware_image_summary">payload.bin extracted directly, or boot.img (optionally attach xbl_config / uefi / vendor_boot)</string>
+    <string name="cve_firmware_note">The backend cores hardcode their offsets at compile time, so a firmware parse cannot inject offsets; it only extracts the kernel release and reports whether it matches the 6.12.69 build the cores were built for. vendor_boot is still staged (the vivo/iQOO vr.ko carrier).</string>
+    <string name="cve_firmware_match">The firmware kernel matches the backend build</string>
+    <string name="cve_firmware_mismatch">The firmware kernel does not match the backend build (the cores only support the 6.12.69 prague build)</string>
     <string name="cve_payload_label">KSU module payload (.ko)</string>
-    <string name="cve_payload_missing">not imported — the chain reaches uid 0 but cannot load the manager</string>
-    <string name="cve_payload_present">imported (%1$s)</string>
+    <string name="cve_payload_auto">No .ko imported: the kernel module loads automatically via ksud late-load at run time (same channel as 43499/98260, from %1$s)</string>
+    <string name="cve_payload_auto_manager">the installed KernelSU-family manager</string>
+    <string name="cve_payload_none">No .ko imported and no KernelSU-family manager detected — the chain reaches uid 0 but cannot load the manager</string>
+    <string name="cve_payload_present">imported (%1$s, overrides the auto resolution)</string>
     <string name="cve_payload_import">Import KSU module image</string>
     <string name="cve_payload_import_summary">Pick the manager\'s matching kernelsu-*.ko (from the upstream project\'s payload)</string>
     <string name="cve_payload_remove">Remove payload</string>
@@ -465,5 +484,5 @@
     <string name="cve_payload_invalid">Payload rejected</string>
     <string name="cve_needs_shizuku">This backend needs Shizuku (tracefs kprobe + /dev/uhid are shell-domain only)</string>
     <string name="cve_notes_title">Notes</string>
-    <string name="cve_notes_body">Both vendored cores (JANUS-KSU 99491 / Prague-KSU 64560, Apache-2.0 by ChaYeWuu) hardcode the offsets of the 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k build and were verified upstream only on prague (K90 Max), yili (K Pad 2, 99491 only), dada (Xiaomi 15) and blazer (Pixel, 64560 only). Running on any other kernel writes garbage and panics: the shell-side gate refuses before anything is staged and there is no override switch. A rerun without a reboot reads freed memory — reboot first. Without an imported .ko the chain still reaches uid 0, but the manager cannot take over.</string>
+    <string name="cve_notes_body">Both vendored cores (JANUS-KSU 99491 / Prague-KSU 64560, Apache-2.0 by ChaYeWuu) hardcode the offsets of the 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k build and were verified upstream only on prague (K90 Max), yili (K Pad 2, 99491 only), dada (Xiaomi 15) and blazer (Pixel, 64560 only). Running on any other kernel writes garbage and panics: the shell-side gate refuses before anything is staged and there is no override switch. A rerun without a reboot reads freed memory — reboot first. The KSU module loads automatically via ksud late-load by default (same channel as 43499/98260, no .ko import needed); importing a .ko overrides the auto path and follows the upstream finit_module flow.</string>
 </resources>

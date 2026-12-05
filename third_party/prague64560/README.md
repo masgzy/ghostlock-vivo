@@ -17,6 +17,14 @@ Vendor 的内容：
 
 ## 本仓差异（vendored patch）
 
+**`KSU_LATELOAD_CMD`（libksud.so 路线）**：新增
+`load_kernelsu_via_lateload()`（紧跟 `kernelsu_module_loaded()` 之后）；
+stage8 root child 的 `KSU_LOAD` 块优先检查该环境变量——设置时跳过
+`load_kernelsu_module()`（finit_module 路径），改为以 root 身份
+`system()` 执行 App 暂存的交接脚本（`ksud late-load --kmi ...`，与
+TimerRoot/43499 链同一通道，ksud 二进制内嵌与其构建配对的 kernelsu
+模块），`shared->ksu_result` 语义不变；未设置时行为与上游完全一致。
+
 `KSU_MODULE_PATH` 由宏改为 `KSU_MODULE` 环境变量可覆盖的静态指针
 （与 JANUS-KSU 二进制同一契约），使 App 能指向用户导入的 `.ko`，并在
 ENTRY_GATE 后打印 `KSU_MODULE_PATH path=…`。其余源码与上游一致。

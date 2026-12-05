@@ -112,6 +112,7 @@ internal fun DebugScreen(
                         probe = probe,
                         result = state.debugProbeStates[probe.id],
                         onRun = { actions.onRunDebugProbe(probe.id) },
+                        onCopy = { actions.onCopyProbeOutput(probe.id) },
                     )
                 }
             }
@@ -127,6 +128,7 @@ private fun DebugProbeCard(
     probe: DebugProbe,
     result: DebugProbeResult?,
     onRun: () -> Unit,
+    onCopy: () -> Unit,
 ) {
     Card {
         Column {
@@ -176,7 +178,16 @@ private fun DebugProbeCard(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.End,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
+                if (!running && !result?.output.isNullOrBlank()) {
+                    TextButton(
+                        text = stringResource(R.string.debug_probe_copy),
+                        enabled = true,
+                        onClick = onCopy,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
                 TextButton(
                     text = stringResource(R.string.debug_probe_run),
                     enabled = !running,

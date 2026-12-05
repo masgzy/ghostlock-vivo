@@ -133,6 +133,12 @@ data class CveBackendState(
     /** User-imported KSU module image (.ko) present. */
     val payloadImported: Boolean = false,
     val payloadSizeBytes: Long = 0,
+    /** No .ko needed: a KernelSU-family manager daemon was detected, so the
+     * run hands off to `ksud late-load` (the app-preview; the authoritative
+     * resolution runs shell-side in the UserService). */
+    val autoLateLoadAvailable: Boolean = false,
+    /** Display name of the manager the auto late-load would come from. */
+    val autoLateLoadManager: String? = null,
 )
 
 /** Geometry key set of the extended ic-syms table (the "98260 配置").

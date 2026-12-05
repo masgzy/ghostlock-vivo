@@ -53,10 +53,15 @@ sealed interface GhostlockEffect {
 
 private const val OverwriteSummaryLimit = 12
 
+/** Grant-dialog wait for debug probes: 20 × 300 ms ≈ 6 s — enough for the
+ * user to tap "Allow" on the Shizuku dialog a probe run just opened. */
+private const val PROBE_SHIZUKU_GRANT_POLLS = 20
+private const val PROBE_SHIZUKU_GRANT_POLL_MS = 300L
+
 enum class DocumentRequest {
     ImportOffsetsHocon, ImportOffsetsJson, BootImage, XblImage, PayloadImage, UefiImage,
     VendorBootImage, TimerRootBinary, TimerRootSyms, TimerRootOtaZip, TimerRootImage,
-    TimerRootPayload, CvePayload,
+    TimerRootPayload, CvePayload, CveFirmwareOtaZip, CveFirmwarePayload, CveFirmwareImage,
 }
 
 /** Options offered by the attachment step, in display order. The step is a
@@ -66,9 +71,9 @@ enum class DocumentRequest {
 private enum class AttachOption { START, XBL, UEFI, VENDOR_BOOT }
 
 /** Whose parse the attachment loop and the pending staged paths belong to. */
-private enum class AttachTarget { Ghostlock, TimerRoot }
+private enum class AttachTarget { Ghostlock, TimerRoot, CveBackend }
 
-private enum class ParseDialogStage { Mode, Attach, TimerRootSource, TimerRootImageMode }
+private enum class ParseDialogStage { Mode, Attach, TimerRootSource, TimerRootImageMode, CveSource, CveImageMode }
 
 class GhostlockViewModel(
     private val repository: GhostlockRepository,
@@ -103,6 +108,8 @@ class GhostlockViewModel(
     private var attachTarget = AttachTarget.Ghostlock
     /** The INPUT dialog currently open is the TimerRoot full-package URL. */
     private var timerRootUrlPending = false
+    /** The INPUT dialog currently open is the CVE-backend firmware URL. */
+    private var cveUrlPending = false
     /** Staged uri for the binary-import confirm dialog (shell-uid warning). */
     private var pendingBinaryImportUri: String? = null
     /** Whether pendingBinaryImportUri is the t98260 binary or a CVE-backend .ko. */
@@ -225,6 +232,21 @@ class GhostlockViewModel(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
+            /* Echo the authorization path into the captured output so a
+             * pasted result states how it was obtained. */
+            if (useShizuku) {
+                appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_auth_shizuku))
+                if (!awaitShizukuForProbes(id)) return@launch
+            } else {
+                appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_auth_local))
+                /* The vendored PoCs need shell-only access: perf_event_open
+                 * is filtered out by the app seccomp policy and /dev/uhid is
+                 * not writable for an app uid, so both probe binaries die
+                 * with SIGSEGV (exit 139) in this mode. Say so up front. */
+                if (probe.binary != null) {
+                    appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_local_uid_warning))
+                }
+            }
             val exit = if (probe.binary != null) {
                 repository.runDebugBinaryProbe(probe.binary, probe.args, useShizuku) { line ->
                     appendProbeOutput(id, line)
@@ -235,15 +257,23 @@ class GhostlockViewModel(
                 }
             }
             if (exit == null && useShizuku) {
+                /* The runner already appended the concrete reason (status or
+                 * the connection retries); keep it in the output instead of
+                 * wiping it, so a screenshot of this screen is diagnosable. */
+                appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_unavailable_note))
+                send(GhostlockEffect.Toast(R.string.debug_probe_unavailable))
                 mutableState.update { s ->
+                    val current = s.debugProbeStates[id] ?: DebugProbeResult()
                     s.copy(
                         debugProbeStates = s.debugProbeStates + (
-                            id to DebugProbeResult(output = "", exitCode = null)
+                            id to current.copy(running = false, exitCode = null)
                             ),
                     )
                 }
-                send(GhostlockEffect.Toast(R.string.debug_probe_unavailable))
                 return@launch
+            }
+            if (exit == 139 && probe.binary != null) {
+                appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_sigsegv_hint))
             }
             mutableState.update { s ->
                 val current = s.debugProbeStates[id] ?: DebugProbeResult()
@@ -252,6 +282,53 @@ class GhostlockViewModel(
                 )
             }
         }
+    }
+
+    /** Copies one probe's captured output (with its invocation line) to the
+     * clipboard; the user asked for shareable diagnostics. */
+    fun onCopyProbeOutput(id: String) {
+        val probe = state.value.debugProbes.firstOrNull { it.id == id } ?: return
+        val output = state.value.debugProbeStates[id]?.output.orEmpty()
+        if (output.isBlank()) return
+        val invocation = probe.binary?.let { "\$ $it" + (probe.args?.let { " $it" } ?: "") }
+            ?: if (probe.commandRes != 0) "\$ " + appContext.getString(probe.commandRes) else null
+        send(GhostlockEffect.Clipboard(listOfNotNull(invocation, output).joinToString("\n")))
+        send(GhostlockEffect.Toast(R.string.debug_probe_copied))
+    }
+
+    /**
+     * Makes Shizuku usable before a probe run: auto-requests the permission
+     * when it is merely ungranted (the debug toggle never opened the grant
+     * dialog, which is why probes used to report "unavailable" right after
+     * the user "granted" it in the manager app — that grant only lands
+     * once the app itself asks), sends the user to Shizuku when the server
+     * is not running, and gives the grant dialog a short window to settle.
+     * Returns false when still unusable; the output already carries why.
+     */
+    private suspend fun awaitShizukuForProbes(id: String): Boolean {
+        var status = repository.shizukuStatus()
+        if (status == ShizukuStatus.PERMISSION_REQUIRED) {
+            appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_shizuku_requesting))
+            withContext(Dispatchers.Main) { repository.requestShizukuPermission() }
+            for (attempt in 1..PROBE_SHIZUKU_GRANT_POLLS) {
+                delay(PROBE_SHIZUKU_GRANT_POLL_MS)
+                status = repository.shizukuStatus()
+                if (status == ShizukuStatus.READY) break
+            }
+        }
+        if (status != ShizukuStatus.READY) {
+            appendProbeOutput(id, "# " + appContext.getString(R.string.debug_probe_shizuku_not_ready))
+            send(GhostlockEffect.Toast(R.string.debug_probe_unavailable))
+            if (status == ShizukuStatus.NOT_RUNNING) send(GhostlockEffect.OpenShizuku)
+            mutableState.update { s ->
+                val current = s.debugProbeStates[id] ?: DebugProbeResult()
+                s.copy(
+                    debugProbeStates = s.debugProbeStates + (id to current.copy(running = false, exitCode = null)),
+                )
+            }
+            return false
+        }
+        return true
     }
 
     /** Streams one probe output line into the probe's captured output. */
@@ -1299,6 +1376,187 @@ class GhostlockViewModel(
         }
     }
 
+    /* ---- CVE 后端：固件预检 parse flows -------------------------------- */
+
+    /**
+     * 解析固件（预检）— same three source kinds as the 98260 parse. The
+     * vendored 99491/64560 cores hardcode their offsets, so this parse
+     * cannot feed them values; it extracts the firmware's kernel release
+     * and reports whether it matches the build the cores were built for.
+     */
+    fun onParseCveFirmwarePackage() {
+        parseDialogStage = ParseDialogStage.CveSource
+        mutableState.update {
+            it.copy(
+                dialogVisible = true,
+                dialogType = DialogType.LIST,
+                dialogTitleRes = R.string.cve_firmware_parse_title,
+                dialogItems = emptyList(),
+                dialogItemResIds = listOf(
+                    R.string.timerroot_source_local,
+                    R.string.timerroot_source_url,
+                ),
+            )
+        }
+    }
+
+    /** 解析本地镜像 — payload.bin (partitions extracted directly) or a bare
+     * boot.img (attachment loop), mirroring the TimerRoot parse source. */
+    fun onParseCveFirmwareImage() {
+        parseDialogStage = ParseDialogStage.CveImageMode
+        mutableState.update {
+            it.copy(
+                dialogVisible = true,
+                dialogType = DialogType.LIST,
+                dialogTitleRes = R.string.parse_title,
+                dialogItems = emptyList(),
+                dialogItemResIds = listOf(
+                    R.string.parse_option_payload,
+                    R.string.parse_option_boot,
+                ),
+            )
+        }
+    }
+
+    /** The INPUT dialog for a remote full package (完整包链接). */
+    private fun promptCveFirmwareUrl() {
+        cveUrlPending = true
+        mutableState.update {
+            it.copy(
+                dialogVisible = true,
+                dialogType = DialogType.INPUT,
+                dialogTitleRes = R.string.parse_url_title,
+                dialogMessageRes = R.string.parse_url_hint,
+                dialogInput = "",
+                dialogConfirmLabelRes = R.string.parse_start,
+            )
+        }
+    }
+
+    /** Local full package (OTA zip / payload.bin), read in place. */
+    private fun parseCveFirmwarePackage(uri: String) {
+        if (!beginOperation()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                handleCveFirmwareResult(
+                    repository.parseBackendFirmware(TimerRootSymsSource.Package(uri), ::appendLog),
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
+                appendLog("result: parse failed")
+                showNotice(R.string.parse_result_title, R.string.parse_failed)
+            } finally {
+                endOperation()
+            }
+        }
+    }
+
+    /** Bare boot.img: cached, then the attachment loop offers
+     * xbl_config / uefi / vendor_boot before the parse runs. */
+    private fun stageCveFirmwareBoot(uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bootPath = readDocumentUseCase.cache(uri, "boot.img")
+                pendingBootPath = bootPath
+                pendingPayloadPath = null
+                pendingUrl = null
+                appendLog("boot.img ready: $bootPath")
+                attachTarget = AttachTarget.CveBackend
+                promptAttach()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
+                appendLog("result: parse failed")
+                showNotice(R.string.parse_result_title, R.string.parse_failed)
+            }
+        }
+    }
+
+    /** Attach-loop START for the CVE firmware boot-image flow. */
+    private fun startCveAttachParse() {
+        parseDialogStage = ParseDialogStage.Mode
+        val boot = pendingBootPath
+        val xbl = pendingXblPath
+        val uefi = pendingUefiPath
+        val vendorBoot = pendingVendorBootPath
+        pendingBootPath = null
+        pendingPayloadPath = null
+        pendingUrl = null
+        pendingXblPath = null
+        pendingUefiPath = null
+        pendingVendorBootPath = null
+        if (boot != null) {
+            runCveFirmwareParse(TimerRootSymsSource.BootImage(boot, xbl, uefi, vendorBoot))
+        }
+    }
+
+    /** Confirm path of the full-package URL dialog. */
+    private fun parseCveFirmwareUrl(value: String) {
+        val url = value.trim()
+        if (url.isEmpty() || !(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))) {
+            appendLog("error: invalid OTA URL: $url")
+            appendLog("result: parse failed")
+            showNotice(R.string.parse_result_title, R.string.parse_failed_url)
+            return
+        }
+        runCveFirmwareParse(TimerRootSymsSource.Url(url))
+    }
+
+    /** Shared parse driver for the CVE firmware pre-check. */
+    private fun runCveFirmwareParse(source: TimerRootSymsSource) {
+        if (!beginOperation()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                handleCveFirmwareResult(repository.parseBackendFirmware(source, ::appendLog))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
+                appendLog("result: parse failed")
+                showNotice(R.string.parse_result_title, R.string.parse_failed)
+            } finally {
+                endOperation()
+            }
+        }
+    }
+
+    /** Verdict line + notice: does the firmware kernel match the build the
+     * vendored cores hardcode? The offsets themselves are not portable. */
+    private suspend fun handleCveFirmwareResult(result: ParseResult) {
+        when (result) {
+            is ParseResult.Parsed -> {
+                val release = result.releases.firstOrNull().orEmpty()
+                appendLog("firmware kernel: $release")
+                val match = release.isNotEmpty() &&
+                    release == io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE
+                appendLog(
+                    if (match) {
+                        "backend offsets: MATCH (${io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE})"
+                    } else {
+                        "backend offsets: MISMATCH — cores hardcode " +
+                            io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE
+                    },
+                )
+                appendLog("result: ${if (match) "firmware matches the backend build" else "firmware does not match the backend build"}")
+                showNotice(
+                    R.string.parse_result_title,
+                    if (match) R.string.cve_firmware_match else R.string.cve_firmware_mismatch,
+                )
+            }
+
+            is ParseResult.Failed -> {
+                result.reason?.let { appendLog("parse failed: $it") }
+                appendLog("result: ${parseFailureResult(result.code)}")
+                showNotice(R.string.parse_result_title, parseFailureToast(result.code))
+            }
+
+            else -> {}
+        }
+    }
+
     /** Shares the staged table (98260 配置) as a Download/ file. */
     fun onExportTimerRootSyms() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1978,6 +2236,9 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootPayload -> parseTimerRootPackage(uri)
             DocumentRequest.TimerRootImage -> stageTimerRootBoot(uri)
             DocumentRequest.CvePayload -> onImportCvePayload(uri)
+            DocumentRequest.CveFirmwareOtaZip -> parseCveFirmwarePackage(uri)
+            DocumentRequest.CveFirmwarePayload -> parseCveFirmwarePackage(uri)
+            DocumentRequest.CveFirmwareImage -> stageCveFirmwareBoot(uri)
             DocumentRequest.ImportOffsetsHocon, DocumentRequest.ImportOffsetsJson -> Unit
         }
     }
@@ -1999,6 +2260,9 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootPayload -> uris.firstOrNull()?.let(::parseTimerRootPackage)
             DocumentRequest.TimerRootImage -> uris.firstOrNull()?.let(::stageTimerRootBoot)
             DocumentRequest.CvePayload -> uris.firstOrNull()?.let(::onImportCvePayload)
+            DocumentRequest.CveFirmwareOtaZip -> uris.firstOrNull()?.let(::parseCveFirmwarePackage)
+            DocumentRequest.CveFirmwarePayload -> uris.firstOrNull()?.let(::parseCveFirmwarePackage)
+            DocumentRequest.CveFirmwareImage -> uris.firstOrNull()?.let(::stageCveFirmwareBoot)
         }
     }
 
@@ -2024,12 +2288,26 @@ class GhostlockViewModel(
                 1 -> send(GhostlockEffect.PickDocument(DocumentRequest.TimerRootImage))
             }
 
+            ParseDialogStage.CveSource -> when (index) {
+                0 -> send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwareOtaZip))
+                1 -> promptCveFirmwareUrl()
+            }
+
+            ParseDialogStage.CveImageMode -> when (index) {
+                0 -> {
+                    send(GhostlockEffect.Toast(R.string.parse_pick_payload_hint))
+                    send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwarePayload))
+                }
+
+                1 -> send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwareImage))
+            }
+
             ParseDialogStage.Attach -> when (pendingAttachOptions.getOrNull(index)) {
                 /* Start, or attach one more image and come straight back here. */
-                AttachOption.START -> if (attachTarget == AttachTarget.TimerRoot) {
-                    startTimerRootAttachParse()
-                } else {
-                    startPendingParse()
+                AttachOption.START -> when (attachTarget) {
+                    AttachTarget.TimerRoot -> startTimerRootAttachParse()
+                    AttachTarget.CveBackend -> startCveAttachParse()
+                    else -> startPendingParse()
                 }
 
                 AttachOption.XBL -> send(GhostlockEffect.PickDocument(DocumentRequest.XblImage))
@@ -2047,6 +2325,8 @@ class GhostlockViewModel(
         val renameTarget = state.value.userProfileRenameTarget
         val timerRootUrl = timerRootUrlPending
         timerRootUrlPending = false
+        val cveFirmwareUrl = cveUrlPending
+        cveUrlPending = false
         val binaryImport = pendingBinaryImportUri
         pendingBinaryImportUri = null
         val binaryImportIsCve = pendingBinaryImportIsCvePayload
@@ -2056,6 +2336,7 @@ class GhostlockViewModel(
             binaryImport != null && binaryImportIsCve -> importCvePayloadAfterConfirm(binaryImport)
             binaryImport != null -> importTimerRootBinaryAfterConfirm(binaryImport)
             renameTarget != null -> renameUserProfile(renameTarget, value)
+            cveFirmwareUrl -> parseCveFirmwareUrl(value)
             timerRootUrl -> parseTimerRootUrl(value)
             dialogType == DialogType.INPUT -> parseUrl(value)
             dialogType == DialogType.CONFIRM -> toggleShizuku(true)
