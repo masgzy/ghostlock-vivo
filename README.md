@@ -151,3 +151,5 @@ CI（GitHub Actions）在每次 push / PR 时构建 APK、三平台提取器并�
 - [DONGDERS/DirtyFalg-vr](https://github.com/DONGDERS/DirtyFalg-vr)——vrext 提取器形态参考
 
 第三方组件：[miuix](https://github.com/compose-miuix-ui/miuix)、[Shizuku](https://github.com/RikkaApps/Shizuku)、[Typesafe Config](https://github.com/lightbend/config)、[Apache Commons Compress](https://commons.apache.org/proper/commons-compress/)。
+
+后续新增的第三方引用与致谢单独登记于 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)（用哪个写哪个，没用到的不写）。

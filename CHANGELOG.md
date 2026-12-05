@@ -6,6 +6,11 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-05 (第五轮：第三方致谢登记)
+
+- 新增 `ACKNOWLEDGEMENTS.md`：README「来源与许可证」之外新增的第三方引用单独登记（用哪个写哪个，没用到的不写）；首两条为 PD2118C `4.19.152-perf+` profile 的偏移交叉验证源（Linkenpro/ghostlock-pd2118c-4.19.152 Apache-2.0、stellaqwq/ghostlock-root5-pd2118c AGPL-3.0-only，仅引用事实性偏移数据）。
+- README「来源与许可证」末尾新增指向 `ACKNOWLEDGEMENTS.md` 的入口。
+
 ### 2026-12-05 (第四轮：收尾 + woshigenm 泄漏原语)
 
 - **上轮收尾**：README 顶部风险提示（用户提供原文）；导入自定义 t98260 二进制前的
