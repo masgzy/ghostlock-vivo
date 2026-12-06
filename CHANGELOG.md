@@ -14,7 +14,9 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
   给 W2/W3 的**后续写**清 scratch 页：仅 permissive 模式根本没有后续写。用户看到
   "SELinux permissive" 输出后链仍在跑、随后 panic 两次，正是 W1b 的 repair 轮次。修复：
   flip 落地即跳过（连 socket quarantine 都不进，sprayed 页随进程 socket 一起释放，内核
-  无残留）；顺带修掉"repair 失败把已成功的 flip 误报成整链失败"的问题。
+  无残留）；顺带修掉"repair 失败把已成功的 flip 误报成整链失败"的问题。App 侧同步：仅
+  permissive 完成的 verdict 改报 "chain completed (SELinux permissive; no
+  escalation)"，且不再自动拉起 root 管理器（什么都没装，没有可启动的接管方）。
 - **pipe-physrw 端局根治**（真机 PD2352C 12-06 11:11 构建——已含第十轮窗口前移——依旧
   `0 records for this pid`，证明窗口顺序不是根因）：pipe_buffer 数组的
   `kcalloc(16×40=0x280)` 走 `__kmalloc()`，记录落在 **`kmem:kmalloc`** 事件里，而

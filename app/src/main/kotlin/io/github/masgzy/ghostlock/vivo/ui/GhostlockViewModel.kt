@@ -1541,9 +1541,22 @@ class GhostlockViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val code = runExploitUseCase(pair, useShizuku, ::appendLog)
-                appendLog(if (code == 0) "result: exploit completed" else "result: exploit failed (exit code=$code)")
+                /* Permissive-only (仅 permissive) verdict: exit 0 is the flip
+                 * landing, not a handoff — and there is no manager to launch,
+                 * since nothing was installed. The state suffices here (the
+                 * GhostLock native ships inside the APK, unlike a possibly
+                 * imported t98260 that needs its log marker checked). */
+                val permissiveOnly = state.value.postChain == PostChain.PERMISSIVE_ONLY
+                appendLog(
+                    when {
+                        code == 0 && permissiveOnly ->
+                            "result: chain completed (SELinux permissive; no escalation)"
+                        code == 0 -> "result: exploit completed"
+                        else -> "result: exploit failed (exit code=$code)"
+                    },
+                )
                 appendLog("exit code=$code")
-                if (code == 0) maybeLaunchRootManager()
+                if (code == 0 && !permissiveOnly) maybeLaunchRootManager()
             } finally {
                 endOperation()
                 send(GhostlockEffect.KeepScreenAwake(false))
