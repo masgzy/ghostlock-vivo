@@ -103,7 +103,9 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="${{ runner.temp }}/ondk"
           export NDK_ROOT="$ANDROID_NDK_HOME"
-          make -C src ghostlock
+          # 4-core runners: parallel compilation of the ~30 translation
+          # units cuts the native build from ~4 min to ~1.5 min.
+          make -C src -j"$(nproc)" ghostlock
           "${{ runner.temp }}/ondk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all build/native/ghostlock || true
 
       - name: Build TimerRoot core (libtimerroot.so)
@@ -114,14 +116,11 @@ jobs:
           "${{ runner.temp }}/ondk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all build/native/libtimerroot.so || true
           file build/native/libtimerroot.so
 
-      - name: Unit tests
-        run: |
-          export ONDK_HOME="${{ runner.temp }}/ondk"
-          export ANDROID_NDK_HOME="$ONDK_HOME"
-          export NDK_ROOT="$ONDK_HOME"
-          ./gradlew :profile-core:test :app:testDebugUnitTest --no-daemon
-
-      - name: Build Release APK
+      # One Gradle invocation instead of two: a single configuration-cache
+      # build, one Kotlin compiler daemon startup, and the test workers +
+      # assemble tasks share the 4 cores (a failed test aborts before the
+      # APK is assembled, same fail-fast as before).
+      - name: Test & build release APK
         run: |
           export ONDK_HOME="${{ runner.temp }}/ondk"
           export ANDROID_NDK_HOME="$ONDK_HOME"
@@ -130,7 +129,7 @@ jobs:
           export KEYSTORE_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
           export KEY_ALIAS="${{ secrets.KEY_ALIAS }}"
           export KEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :profile-core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
       - name: Strip Ghostlock binary
         run: |
@@ -203,9 +202,16 @@ jobs:
           path: tools/extract_rs/ghostlock-extract-android-arm64
           archive: false
 
+  # The extractor jobs no longer gate the pre-release: the APK (the
+  # artifact people actually download) publishes as soon as build-apk is
+  # green, and each extractor appends itself to the release afterwards.
+  # This decouples the release from macOS arm64 queue times.
   build-extractor-macos:
     name: Build Extractor (macOS)
     runs-on: macos-latest
+    needs: [prerelease]
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -241,9 +247,23 @@ jobs:
           path: tools/extract_rs/bin/ghostlock-extract-macos-universal
           archive: false
 
+      - name: Append extractor to the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd tools/extract_rs/bin
+          shasum -a 256 ghostlock-extract-macos-universal > ghostlock-extract-macos-universal.sha256
+          gh release upload pre-release \
+            ghostlock-extract-macos-universal \
+            ghostlock-extract-macos-universal.sha256 \
+            --clobber
+
   build-extractor-windows:
     name: Build Extractor (Windows)
     runs-on: windows-latest
+    needs: [prerelease]
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -275,9 +295,25 @@ jobs:
           path: tools/extract_rs/bin/ghostlock-extract-windows-x86_64.exe
           archive: false
 
+      - name: Append extractor to the pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cd tools/extract_rs/bin
+          sha256sum ghostlock-extract-windows-x86_64.exe > ghostlock-extract-windows-x86_64.exe.sha256
+          gh release upload pre-release \
+            ghostlock-extract-windows-x86_64.exe \
+            ghostlock-extract-windows-x86_64.exe.sha256 \
+            --clobber
+
   prerelease:
     name: Pre-release
-    needs: [build-apk, build-extractor-macos, build-extractor-windows]
+    # Needs only build-apk: the APK + native cores + Linux/Android
+    # extractors are all built there, and the macOS/Windows extractors
+    # append themselves afterwards -- the release no longer waits on the
+    # notoriously slow macOS arm64 queues.
+    needs: [build-apk]
     runs-on: ubuntu-latest
     if: ${{ success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.ref_type != 'tag' }}
     permissions:
@@ -374,7 +410,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload Pre-release
-        uses: softprops/action-gh-release@v2
+        # v3.x runs on Node 24 (v2 targeted Node 20, deprecated 2026-09).
+        uses: softprops/action-gh-release@v3.0.5
         with:
           tag_name: pre-release
           target_commitish: ${{ github.sha }}

@@ -160,7 +160,7 @@ CI（GitHub Actions）在每次 push / PR 时构建 APK、三平台提取器并�
 
 采用 [GNU GPL v3.0](LICENSE)（因移植 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe) 的符号表格式与 vr.ko 探测逻辑），基于以下项目：
 
-- [YuKongA/ghostlock-app](https://github.com/YuKongA/ghostlock-app)——上游本体（Apache-2.0）
+- [LSPosed/LSPrivilege](https://github.com/LSPosed/LSPrivilege)——上游本体（Apache-2.0；原名 YuKongA/ghostlock-app，2025-11 更名并入 LSPosed 组织）
 - [NebuSec/CyberMeowfia](https://github.com/NebuSec/CyberMeowfia)
 - [JoinChang/ghostlock-oneplus](https://github.com/JoinChang/ghostlock-oneplus)
 - [x-spy/CVE-2026-43499-popsicle](https://github.com/x-spy/CVE-2026-43499-popsicle)
@@ -168,7 +168,7 @@ CI（GitHub Actions）在每次 push / PR 时构建 APK、三平台提取器并�
 - [woshigenm/CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937)（MIT）——perf 内核调用栈权限绕过（KASLR 泄漏原语），vendored 于 `third_party/cve98937`（调试模式当前已禁用，代码保留）
 - [woshigenm/CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499)（MIT）——wacom ToolSerial 越界读（KASLR slide + uhid 堆基址泄漏原语），vendored 于 `third_party/cve98499`（调试模式当前已禁用，代码保留）
 - 致谢 [woshigenm](https://github.com/woshigenm)——上述两个泄漏原语的原始分析与 PoC 作者
-- [xxTurborocketxx/TimerRoot](https://github.com/xxTurborrocketxx/TimerRoot)——TimerRoot 前端交互参考
+- [xxTurborocketxx/TimerRoot](https://github.com/xxTurborocketxx/TimerRoot)——TimerRoot 前端交互参考
 - [hmascs](https://github.com/hmascs)——vivo vr.ko 中和研究（PR #257 vendor_boot 探测）与 [KSuRoot](https://github.com/hmascs/KSuRoot)
 - [DONGDERS/Ghostlock-vr](https://github.com/DONGDERS/Ghostlock-vr)——W1c 中和与反汇编推导
 - [DONGDERS/DirtyFalg-vr](https://github.com/DONGDERS/DirtyFalg-vr)——vrext 提取器形态参考

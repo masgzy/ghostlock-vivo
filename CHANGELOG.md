@@ -6,6 +6,25 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-07 (CI 优化：4 核并行 + 发版去 macOS 排队依赖 + Node 24)
+
+- **4 核利用**：native core 构建 `make -C src ghostlock` → `-j$(nproc)`（约 30 个翻译单元，
+  串行→并行约省 2/3 时间）；两步 Gradle 调用（单测 + assembleRelease）合并为一次调用
+  ——一次 configuration-cache、一次 Kotlin 编译守护进程启动，测试失败仍在 APK 组装前中止
+  （fail-fast 不变）。
+- **发版不再等 macOS/Windows extractor**（macOS arm64 runner 排队是发布链路最大不确定
+  延迟）：prerelease 只 needs build-apk（APK + 两个 native core + Linux/Android extractor
+  首发），macOS/Windows extractor 改为 needs prerelease、构建完用 `gh release upload
+  --clobber` 追加资产 + 各自 `.sha256` 伴文件；PR 时两者随 prerelease 一起跳过（跨平台
+  编译验证留给 main push）。
+- **Node 20 弃用**：softprops/action-gh-release v2 → **v3.0.5**（Node 24 runtime，v3 与
+  v2 输入兼容，PR 发版 rerun 覆盖生成 notes 的行为已由上游修好）。
+- **上游链接 404 修正**：TimerRoot 前端参考仓库名拼写错误（`xxTurborrocketxx`→
+  `xxTurborocketxx`，README 与 App 关于页各一处，点击原为 404）；README 上游本体指向
+  更名后的 LSPosed/LSPrivilege。上游动态盘点：victims 3s poll 超时（#993）与 SukiSU Nova
+  随机名 ksud 检测（#958）此前已同步；其余为无关机型 profile 与 i18n，本 vivo fork 无需
+  跟进。
+
 ### 2026-12-07 (第十一轮：pipe-physrw 端局根治 + 98260 仅 permissive + 主界面安静窗口/Shizuku 就绪卡)
 
 - **43499「仅 permissive」连 W1b 一起跳过**（用户真机两次 panic 的根因，用户指认）：此前
