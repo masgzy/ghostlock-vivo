@@ -6,6 +6,28 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-06 (第十轮：pipe-physrw 端局修复 + 交接脚本 daemon 修正)
+
+- **pipe-physrw 端局 0 记录修复**（真机 PD2352C 实测回放）：
+  `run_physrw_endgame` 原在 `pipe(2)` **之后**才 `trace_start()`，而 pipe_buffer
+  数组（`kcalloc(16×40=0x280)`）恰恰是在 pipe(2)（`alloc_pipe_info`）里分配的
+  ——窗口里只有填充页的 order-0 记录，`physrw_scan_exact` 对本 pid 永远扫出
+  0 条，端局按设计拒绝盲写（`[-] physrw: pipe_buffer alloc not unique (0
+  records for this pid)`）。修复：`trace_start()` 移到 `pipe(pfd)` 之前
+  （失败路径补 `trace_stop()`），数组与填充页双双落入窗口；320/1280/2560
+  非 16 缓冲回退保持不变。
+- **交接脚本 daemon 修正**：`ksud --daemon` 在所有 KernelSU 系 ksud 上都不存在
+  （clap 直接报 unexpected argument；SukiSU 与官方 cli 均无 daemon 子命令）。
+  模块已驻留而 daemon 已退出的场景（同一次开机内再次运行）不再跳过
+  late-load 去手工拉守护——`late-load` 本身就会 daemonize，且模块已驻留时
+  它会跳过 insmod、仍重新注册管理器包并重启守护（late_load.rs 实证）。
+  新逻辑：daemon 已在跑则不动；否则重跑 late-load（含 SukiSU-only 参数
+  回退），再轮询 ≤3 s 等 daemon 出现。
+- **ksu-load.log 跨次累积修复**：交接脚本只追加、App 每次全量转发——
+  失败的运行会把之前几轮成功的 `[*] uid=0 …` 交接记录当成本次输出转发
+  （本次 physrw 失败日志里的三轮交接即历史轮次）。运行前删除
+  ksu-load.log，一轮一志。
+
 ### 2026-12-06 (第九轮：后利用链精简 + 移除执行脚本通道 + pipe-physrw 利用路径 + 四系 BLOCK 包实测)
 
 - **后利用链精简为 完整 / 仅 permissive**（用户决策，功能收敛）：旧的第三种

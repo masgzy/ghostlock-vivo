@@ -471,6 +471,11 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
 
                 val log = File(work, "ic.log")
                 log.delete()
+                /* ksu-load.log only gets appended to by the root child's handoff
+                 * script; without this delete every run relayed every earlier
+                 * run's rounds too (a failed physrw attempt read like a
+                 * successful ksu handoff). One run, one log. */
+                File(work, "ksu-load.log").delete()
                 val env = buildMap<String, String> {
                     put("IC_HOME", work.absolutePath)
                     put("T28_NO_HOLD", "1")
@@ -815,10 +820,11 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
      * (IC_EXEC_PAYLOAD=1, PAYLOAD_CMD). Mirrors the reference front-end's
      * script: install ksud to /data/adb/ksud, late-load the kernelsu module
      * for this KMI (naming the manager package, which SukiSU Nova and the
-     * other forks accept), start the daemon. The log is ksu-load.log, which
-     * [relayHandoffLog] relays after the run. HOME_DIR is this service's
-     * workDir. APatch has no late-load: its daemon is only reported, and the
-     * core's module wait then ends the run as failed rather than pretending.
+     * other forks accept) -- late-load daemonises on its own. The log is
+     * ksu-load.log, which [relayHandoffLog] relays after the run. HOME_DIR is
+     * this service's workDir. APatch has no late-load: its daemon is only
+     * reported, and the core's module wait then ends the run as failed
+     * rather than pretending.
      */
     /**
      * Root-side KSU handoff, shared by the TimerRoot chain (PAYLOAD_CMD)
@@ -861,10 +867,13 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     "KernelSU-family manager' >>\"\$LOG\"\n")
                 append("exit 1\n")
             }
-            append("if grep -q '^kernelsu[[:space:]]' /proc/modules 2>/dev/null; then\n")
-            append("  echo \"[*] kernelsu already loaded\" >>\"\$LOG\"\n")
+            append("[ -x \"\$KSUD\" ] || { echo '[!] ksud missing' >>\"\$LOG\"; exit 1; }\n")
+            append("if pgrep -f ksud >/dev/null 2>&1; then\n")
+            append("  echo '[+] ksud daemon already running' >>\"\$LOG\"\n")
             append("else\n")
-            append("  [ -x \"\$KSUD\" ] || { echo '[!] ksud missing' >>\"\$LOG\"; exit 1; }\n")
+            append("  if grep -q '^kernelsu[[:space:]]' /proc/modules 2>/dev/null; then\n")
+            append("    echo '[*] kernelsu already resident; late-load will skip the ko and still register' >>\"\$LOG\"\n")
+            append("  fi\n")
             append("  echo \"[*] late-load kmi=\$KMI allow-shell package=$pkg\" >>\"\$LOG\"\n")
             /* --allow-shell / --package-name are SukiSU ksud flags that the
              * KernelSU forks accept; the exit code is captured before the
@@ -884,12 +893,17 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
             append("  fi\n")
             append("  cat \"\$HOME_DIR/late-load.out\" >>\"\$LOG\"\n")
             append("  echo \"[*] late-load exit=\$RC\" >>\"\$LOG\"\n")
-            append("fi\n")
-            append("# late-load daemonises on its own; the core polls /proc/modules for the\n")
-            append("# module (60 s), so no wait loop is needed here.\n")
-            append("if ! pgrep -f ksud >/dev/null 2>&1; then\n")
-            append("  \"\$KSUD\" --daemon >>\"\$LOG\" 2>&1 &\n")
-            append("  sleep 2\n")
+            /* No manual daemon start: ksud has no --daemon flag and no daemon
+             * subcommand (clap rejects it on every fork measured -- SukiSU and
+             * the official cli both). late-load daemonises on its own, and when
+             * the module is already resident it skips the insmod while still
+             * re-registering the manager package and restarting the daemon
+             * (late_load.rs), so a daemon that died since an earlier successful
+             * run this boot is recovered by simply re-running late-load. */
+            append("  i=0\n")
+            append("  while [ \$i -lt 30 ] && ! pgrep -f ksud >/dev/null 2>&1; do\n")
+            append("    i=\$((i+1)); sleep 0.1\n")
+            append("  done\n")
             append("fi\n")
             append("pgrep -f ksud >/dev/null 2>&1 && echo \"[+] ksud daemon running\" >>\"\$LOG\" || \\\n")
             append("  echo '[!] ksud daemon not running' >>\"\$LOG\"\n")
