@@ -19,8 +19,10 @@ enum class ExploitChain { GHOSTLOCK, TIMER_ROOT }
  * - FULL — the historical default: permissive + cred swap + (43499:
  *   seccomp clear) + the ksud/apd late-load handoff, so an installed
  *   KernelSU-family manager takes over.
- * - PERMISSIVE_ONLY — 43499 only, one write: flip SELinux permissive and
- *   stop (chain validation / the minimum possible footprint).
+ * - PERMISSIVE_ONLY — flip SELinux permissive and stop dead: no follow-up
+ *   kernel write runs at all (43499 skips even the W1b scratch repair;
+ *   98260 stops after the vr de-tag, which is an exit-time unpin, not an
+ *   escalation step). The minimum possible panic surface.
  *
  * A legacy "script" mode was removed on purpose (user decision, scope
  * reduction); a legacy stored "script" value silently maps back to FULL
@@ -36,7 +38,14 @@ val ExploitChain.postChainOptions: List<PostChain>
             PostChain.PERMISSIVE_ONLY,
         )
 
-        ExploitChain.TIMER_ROOT -> listOf(PostChain.FULL)
+        /* 98260 mirrors the 43499 semantics: PERMISSIVE_ONLY stops right
+         * after the SELinux stage and the vr de-tag (the de-tag cannot be
+         * skipped — the exploit process must not exit through vr.ko's
+         * sys_exit probe), skipping the cred endgame and the ksud handoff. */
+        ExploitChain.TIMER_ROOT -> listOf(
+            PostChain.FULL,
+            PostChain.PERMISSIVE_ONLY,
+        )
     }
 
 /** Wire value shared by the shell side and the native runtime config. */

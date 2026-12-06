@@ -6,6 +6,44 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-07 (第十一轮：pipe-physrw 端局根治 + 98260 仅 permissive + 主界面安静窗口/Shizuku 就绪卡)
+
+- **43499「仅 permissive」连 W1b 一起跳过**（用户真机两次 panic 的根因，用户指认）：此前
+  permissive-only 在 W1（SELinux 写）之后仍执行 **W1b multicast scratch repair**——每轮
+  repair 都是完整的 heap spray + PI race（panic 暴露面最大的操作），而它存在的唯一意义是
+  给 W2/W3 的**后续写**清 scratch 页：仅 permissive 模式根本没有后续写。用户看到
+  "SELinux permissive" 输出后链仍在跑、随后 panic 两次，正是 W1b 的 repair 轮次。修复：
+  flip 落地即跳过（连 socket quarantine 都不进，sprayed 页随进程 socket 一起释放，内核
+  无残留）；顺带修掉"repair 失败把已成功的 flip 误报成整链失败"的问题。
+- **pipe-physrw 端局根治**（真机 PD2352C 12-06 11:11 构建——已含第十轮窗口前移——依旧
+  `0 records for this pid`，证明窗口顺序不是根因）：pipe_buffer 数组的
+  `kcalloc(16×40=0x280)` 走 `__kmalloc()`，记录落在 **`kmem:kmalloc`** 事件里，而
+  常开事件集（rss_stat 触发器挂载的）只有 `kmem:kmem_cache_alloc / mm_page_alloc /
+  mm_page_free`——数组记录根本不在环里，`physrw_scan_exact` 永远扫出 0 条。修复：
+  `physrw_kmalloc_events()` 只在端局窗口内 enable/disable `kmem:kmalloc`（含
+  `kmalloc_node`，两者记录布局与 kmem_cache_alloc 逐字节相同，扫描函数不用动）；
+  `enable_events()` 顺带清理上次运行崩溃遗留的 enable。事件刻意不进常开集：子进程
+  普通 `kmalloc(req 0xb8, alloc 0xc0)` 会与合并 cred_jar 的记录无法区分，毒化下一轮
+  cred 发现。
+- **98260 后利用链「仅 permissive」补齐**（对齐 43499 语义；用户反馈"都输出 SELinux
+  permissive 了还在进行完整的下一步"——98260 此前只有完整一档，native 收到什么都不停）：
+  App 经 `IC_POST_CHAIN=permissive` 下传，core 在 SELinux 阶段 + vr de-tag 之后停
+  （`[+] post-chain permissive-only: …stopping (no endgame, no handoff)`，退出码 0）。
+  vr de-tag 不能跳过：进程（与管道关闭后自动退出的驻留子进程）不能带着 vr.ko 的
+  sys_exit 探针退出，de-tag 失败仍 park——这是它与 43499「仅 permissive」的唯一步差。
+- **端局失败与链失败分流**（成败判定）：physrw 端局失败时 SELinux + vr de-tag 已
+  落地，退出码由 1 改为 **2**（`park_exit(2, …)`），App 对应上报
+  `result: SELinux permissive + vr de-tag landed; pipe-physrw endgame failed — safe to
+  retry`，不再误报整个链失败；其余失败路径仍为 1。
+- **主界面新增安静窗口提示框**（仅当利用链切到 98260；43499 不显示）：与 TimerRoot
+  配置页同一个 `TimerRootQuietWindowBanner`，放在就绪卡正下方，开机阶段（冷却/安静
+  窗口/已错过）每秒刷新——98260 的成功率跟着开机安静窗口走，就绪卡本身不说何时该跑。
+- **98260 就绪卡 Shizuku 门禁**：Shizuku 未运行 / 未授权时，标题从「98260 配置就绪」
+  改为 **「Shizuku 未就绪」**，小字 **「98260 需要以 shell 用户运行（通过 adb 启动
+  Shizuku 并授权本应用）」**；98260 的就绪与运行按钮不再依赖 Ghostlock 链的"使用
+  Shizuku"开关（98260 永远走 shell 域，开关只是 43499 的概念）。staging（缺二进制/
+  缺符号表）问题仍然优先展示。
+
 ### 2026-12-06 (第十轮：pipe-physrw 端局修复 + 交接脚本 daemon 修正)
 
 - **pipe-physrw 端局 0 记录修复**（真机 PD2352C 实测回放）：

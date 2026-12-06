@@ -637,6 +637,22 @@ namespace ghostlock::session::backend {
                     return StageResult::Failed;
                 }
                 support::run_state::complete("w1a");
+                /* W1b exists solely to clear the multicast scratch page for
+                 * W2/W3's follow-up writes. Permissive-only has no follow-up
+                 * writes, and every repair attempt is a full heap spray +
+                 * PI race -- the exact panic surface this minimal mode exists
+                 * to avoid (real-device runs panicked here twice). The sprayed
+                 * page belongs to the spray's own sockets and dies with the
+                 * process, so skipping leaves nothing behind; a repair that
+                 * used to fail here would also fail the whole run even though
+                 * the flip had already landed. */
+                if (config::runtime_config_snapshot().post_chain_permissive_only()) {
+                    pr_success("post-chain permissive-only: scratch repair skipped "
+                               "(no follow-up writes)\n");
+                    support::run_state::complete("w1b");
+                    attack::timer_mark("Write 1 complete");
+                    return StageResult::Continue;
+                }
                 support::run_state::enter("w1b");
                 if (!w1_scratch_repair<M>(session)) return StageResult::Failed;
                 support::run_state::complete("w1b");

@@ -493,6 +493,14 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     put("PAYLOAD_CMD", "sh '${handoff.absolutePath}'")
                     put("HOME", work.absolutePath)
                     put("TMPDIR", work.absolutePath)
+                    /* 后利用链「仅 permissive」(IC_POST_CHAIN=permissive): the
+                     * core stops right after the SELinux stage and the vr
+                     * de-tag -- no cred endgame, no ksud handoff, nothing
+                     * installed (same semantics as the GhostLock chain's
+                     * permissive-only). */
+                    if (postChain.trim() == "permissive") {
+                        put("IC_POST_CHAIN", "permissive")
+                    }
                     symsFile?.let { put("IC_SYMS_FILE", it.absolutePath) }
                     ksud?.let { put("IC_KSUD", it.absolutePath) }
                     /* The core waits for kernelsu in /proc/modules itself and
@@ -520,8 +528,8 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                  * plant for a pipe physical-read/write window (in-place cred
                  * patch); everything else stays the ksu endgame. An unknown
                  * value keeps the historical fake-cred path. The post-chain
-                 * stays the ksu handoff either way (only full is reachable
-                 * for 98260 since the script mode removal). */
+                 * stays the ksu handoff for "full"; "permissive" stops the
+                 * core right after the SELinux stage + vr de-tag. */
                 val t98260Mode = if (exploitPath.trim() == "pipe-physrw") "physrw" else "ksu"
                 callback.onLog("<t> launching t98260 ($t98260Mode mode; post-chain=$postChain)")
                 val process = ProcessBuilder(

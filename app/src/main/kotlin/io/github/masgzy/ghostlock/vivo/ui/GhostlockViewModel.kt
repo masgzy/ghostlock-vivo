@@ -1599,20 +1599,33 @@ class GhostlockViewModel(
                  * nothing. The core prints "[+] root confirmed" once the
                  * credential switch lands and "[+] fake chain complete"
                  * after the verified handoff (module resident, manager
-                 * started); require the marker that matches the outcome. */
-                val completed = code == 0 && logTail.contains("[+] fake chain complete")
+                 * started); require the marker that matches the outcome.
+                 * "仅 permissive" runs stop right after the SELinux stage +
+                 * vr de-tag and print their own marker instead. Exit code 2
+                 * is the endgame-only failure: the SELinux flip and the vr
+                 * de-tag DID land, so it is a retryable endgame failure, not
+                 * a chain failure. */
+                val fullCompleted = code == 0 && logTail.contains("[+] fake chain complete")
+                val permissiveOnly = code == 0 && logTail.contains("[+] post-chain permissive-only")
+                val completed = fullCompleted || permissiveOnly
                 val rootGained = !completed && logTail.contains("[+] root confirmed")
                 appendLog(
                     when {
-                        completed -> "result: chain completed"
+                        fullCompleted -> "result: chain completed"
+                        permissiveOnly -> "result: chain completed (SELinux permissive; no handoff)"
                         rootGained -> "result: root gained; KernelSU handoff did not complete (exit code=$code)"
+                        code == 2 -> "result: SELinux permissive + vr de-tag landed; pipe-physrw endgame failed (exit code=2) — safe to retry"
                         code == 0 -> "result: chain ended without any root marker (exit code=0) — the staged t98260 did not run the chain"
                         else -> "result: chain failed (exit code=$code)"
                     }
                 )
                 appendLog("exit code=$code")
                 when {
-                    completed -> maybeLaunchRootManager()
+                    fullCompleted -> maybeLaunchRootManager()
+                    permissiveOnly -> appendLog(
+                        "<t> hint: permissive-only stops after the SELinux flip; " +
+                            "getenforce from a shell confirms the state (survives until reboot)"
+                    )
                     rootGained -> appendLog(
                         "<t> hint: the escalation landed but the ksud late-load or the module wait failed; " +
                             "the <k> ksu-load lines above say where"

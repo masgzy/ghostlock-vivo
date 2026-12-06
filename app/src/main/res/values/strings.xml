@@ -101,7 +101,7 @@
     <string name="exploit_path_pipe_physrw">pipe-physrw (in-place cred patch)</string>
     <string name="post_chain_label">Post-exploitation chain</string>
     <string name="post_chain_full">Full (KSU late-load, default)</string>
-    <string name="post_chain_permissive">Permissive only (43499)</string>
+    <string name="post_chain_permissive">Permissive only (stop right after the SELinux flip, no escalation)</string>
     <string name="timerroot_config_title">TimerRoot configuration</string>
     <string name="timerroot_config_entry">98260 configuration</string>
     <string name="timerroot_config_missing_binary">t98260 binary missing — tap to configure</string>
@@ -143,6 +143,8 @@
     <string name="launch_manager_summary">Launch the selected root manager automatically once the chain completes successfully</string>
     <string name="timerroot_status_ready_title">98260 configuration ready</string>
     <string name="timerroot_status_missing_title">98260 configuration incomplete</string>
+    <string name="timerroot_status_shizuku_title">Shizuku not ready</string>
+    <string name="timerroot_status_shizuku_summary">98260 must run as the shell user (uid 2000) — start Shizuku over adb and grant this app</string>
     <string name="timerroot_loaded_banner">Loaded: %1$s</string>
     <string name="timerroot_load_config">Load configuration</string>
     <string name="timerroot_load_config_summary">Import, parse and manage the kernel configuration</string>

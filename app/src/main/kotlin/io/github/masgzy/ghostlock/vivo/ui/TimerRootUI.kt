@@ -228,7 +228,9 @@ internal fun TimerRootConfigScreen(
  * visible.
  */
 @Composable
-internal fun TimerRootQuietWindowBanner() {
+internal fun TimerRootQuietWindowBanner(
+    modifier: Modifier = Modifier,
+) {
     val uptimeMs by produceState(initialValue = android.os.SystemClock.elapsedRealtime()) {
         while (true) {
             value = android.os.SystemClock.elapsedRealtime()
@@ -250,6 +252,7 @@ internal fun TimerRootQuietWindowBanner() {
         title = stringResource(titleRes),
         text = stringResource(bodyRes, QuietWindow.formatUptime(uptimeMs)),
         warning = phase == QuietWindow.Phase.LATE,
+        modifier = modifier,
     )
 }
 

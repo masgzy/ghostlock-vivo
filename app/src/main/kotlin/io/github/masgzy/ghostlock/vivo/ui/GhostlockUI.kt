@@ -1079,8 +1079,16 @@ private fun MainContent(
                 ExploitChain.TIMER_ROOT -> state.timerRootBinaryAvailable
                 ExploitChain.GHOSTLOCK -> true
             }
-            val shizukuReady = state.shizukuEnabled &&
-                    state.shizukuStatus == ShizukuStatus.READY
+            /* 98260 always escalates through Shizuku in the shell domain
+             * (tracefs is unreadable from untrusted_app), so its run gate
+             * cannot ride on the GhostLock chain's "use Shizuku" toggle --
+             * only on a READY Shizuku. The GhostLock chain keeps its toggle
+             * semantics. */
+            val shizukuReady = if (state.exploitChain == ExploitChain.TIMER_ROOT) {
+                state.shizukuStatus == ShizukuStatus.READY
+            } else {
+                state.shizukuEnabled && state.shizukuStatus == ShizukuStatus.READY
+            }
             RunButton(
                 running = state.running,
                 supported = if (externalChain) {
@@ -1139,6 +1147,19 @@ private fun ControlPanel(
             onShizukuClick = actions::onStatusClick,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (state.exploitChain == ExploitChain.TIMER_ROOT) {
+            /* 安静窗口提示 on the main screen, 98260 only: the same banner
+             * the TimerRoot config screen shows, right below the readiness
+             * card -- the chain's odds live or die with the boot quiet
+             * window and the card alone does not say when to run. The
+             * GhostLock (43499) chain has no timer spray, so it never sees
+             * this banner. */
+            TimerRootQuietWindowBanner(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            )
+        }
         DeviceInfoCard(
             deviceName = state.deviceName,
             socName = state.socName,
@@ -1179,7 +1200,9 @@ private fun ControlPanel(
             )
             /* 后利用链: 拿到内核原语后的变现路径, 每条漏洞链单独保存。
              * 完整（默认）= 原有链（KSU late-load 接管）;
-             * 仅 permissive = W1 一发写后立即完成（链验证，仅 43499）。 */
+             * 仅 permissive = SELinux 宽容落地后立即停止——后续步骤一步不跑
+             * (43499: W1 之后连 W1b scratch repair 都跳过; 98260: SELinux 阶段
+             * + vr de-tag 之后停, de-tag 是退出前的卸雷, 不是提权步骤)。 */
             val postOptions = state.exploitChain.postChainOptions
             OverlaySpinnerPreference(
                 title = stringResource(R.string.post_chain_label),
@@ -1309,8 +1332,16 @@ private fun ActivationStatusCard(
     onShizukuClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accessReady = !shizukuEnabled || shizukuStatus == ShizukuStatus.READY
-    val shizukuGate = recommendShizuku && !shizukuEnabled
+    /* 98260 always escalates through Shizuku as the shell user (uid 2000;
+     * tracefs access), so its readiness cannot depend on the GhostLock
+     * chain's "use Shizuku" toggle -- only on a READY Shizuku. */
+    val shizukuRunning = shizukuStatus == ShizukuStatus.READY
+    val accessReady = if (timerRootChain) {
+        shizukuRunning
+    } else {
+        !shizukuEnabled || shizukuRunning
+    }
+    val shizukuGate = !timerRootChain && recommendShizuku && !shizukuEnabled
     val ready = supported && profileAvailable && profileValid && accessReady && !shizukuGate
     val missing = !supported || !profileAvailable
     val (backgroundColor, title, icon) = when {
@@ -1334,6 +1365,16 @@ private fun ActivationStatusCard(
             Icons.Rounded.RemoveCircleOutline,
         )
 
+        /* 98260 without a READY Shizuku: the chain cannot run at all, so
+         * the card must say "Shizuku not ready" instead of reading ready.
+         * Staging problems (missing) still win -- a misconfigured chain is
+         * the deeper problem. */
+        timerRootChain && !shizukuRunning -> Triple(
+            MiuixTheme.colorScheme.errorContainer,
+            R.string.timerroot_status_shizuku_title,
+            Icons.Rounded.ErrorOutline,
+        )
+
         shizukuGate -> Triple(
             MiuixTheme.colorScheme.errorContainer,
             R.string.shizuku_status_unauthorized,
@@ -1352,13 +1393,11 @@ private fun ActivationStatusCard(
     }
     val summary = when {
         /* TimerRoot chain: the two staging states have their own actionable
-         * texts; Shizuku is mandatory for 98260, so its gate stays. */
+         * texts; Shizuku is mandatory for 98260 and its absence is the
+         * dedicated "needs the shell user" summary. */
         timerRootChain && !supported -> R.string.timerroot_config_missing_binary
         timerRootChain && !profileAvailable -> R.string.timerroot_config_no_syms
-        timerRootChain && !accessReady -> when (shizukuStatus) {
-            ShizukuStatus.PERMISSION_REQUIRED -> R.string.shizuku_status_permission_required
-            else -> R.string.shizuku_status_not_running
-        }
+        timerRootChain && !accessReady -> R.string.timerroot_status_shizuku_summary
 
         timerRootChain -> R.string.timerroot_config_ready
         shizukuGate -> R.string.shizuku_required_summary
