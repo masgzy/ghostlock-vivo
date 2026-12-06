@@ -4,11 +4,25 @@
 
 ## 高优先
 
-- [ ] **99491/64560 后端真机回归**（持有 K90 Max prague / yili / dada / blazer 任一设备时）：
-  后端切换 → 运行（无 .ko 载荷路径：确认 uid0 + 「管理器无法接管」提示）→ 导入
-  kernelsu-prague.ko 后整链（KSU_STATE READY、su 可用）；确认非白名单内核（如
-  PD2352C 6.1.145）在 shell 侧被拒绝（exit 2、无任何 staging）；64560 preflight
-  探测输出 TARGET_PROFILE_GATE_PASS。
+- [ ] **后利用链（post-exploitation chain）真机回归**：43499 三模式（完整 =
+  现有链；临时 root = `/data/local/tmp/ghostlock-post.sh` 执行与默认动作、无
+  late-load；仅 permissive = W1 后立即完成、getenforce=Permissive）与 98260 两
+  模式（完整 = fake cred + late-load；临时 root = PAYLOAD_CMD 走
+  ghostlock-post-wrap.sh）。重点：script 模式的 handoff 日志回传（ksu-load.log）
+  与「重启失效」说明；permissive 模式不 spawn victim child。
+- [ ] **BLOCK OTA（旧式 .dat 全量包）解析真机验证**：远程 A 型包（无 payload.bin、
+  boot.img 直条目 + firmware-update/xbl_config.elf + uefi_sec.mbn）走
+  extractBlockPackage：确认 Deflate 流式解压正确、无 vendor_boot 提示、
+  ic-syms/profile 偏移解析与 A/B 包一致；旧包 vr.ko 偏移不可解析（vendor.new.dat
+  分卷过大），运行时 vr 探测兜底。
+- [ ] **4.x 新数据源：K40（oplus 4.19.157-perf-g9607d8651312）**——
+  yijiacloud/ghostlock-cve-2026-43499-4.19-k40（Apache-2.0）的 target.h 提供
+  全量 RELA 验证偏移（slide 链 LOGGERS_0_1/RANDOM_BOOT_ID_DATA/task_struct 13 锚
+  点/kmalloc 三缓存/cred->security 直写），可转换为我们的 HOCON profile；唯一
+  缺口是 **init_cred**（上游链用 cred 覆写不消费 init_cred 指针，表里没有）：
+  需要该构建 boot.img 做形状扫描（usage=4 + 八零 ID + cap=0x3fffffffff）后
+  方可内置。同时注意其 `PSELECT_WAITER_WORD_SHIFT=1` 是 [D] 未验证值，与我们
+  4.19.152 实测的 `waiter_shift=0` 冲突——4.19 家族该值需每表实测，不可继承。
 - [ ] **PD2156（vivo Y76s）4.14 profile 阻塞项**：barmxds6ch/ghostlock-pd2156 的
   target.h 为 GENERATED DRAFT，需补齐五个 slide 泄漏偏移（SLIDE_LOGGERS_0_1 /
   SLIDE_NFULNL_LOGGER / SLIDE_RANDOM_BOOT_ID_DATA / SLIDE_SYSCTL_BOOTID / 

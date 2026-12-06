@@ -104,7 +104,24 @@ int32_t ghostlock::config::RuntimeConfig::init() {
     runtime_config_init_cpus(this);
     runtime_config_init_paths(this);
 
+    /* Post-exploitation mode arrives through the environment only
+     * (GHOSTLOCK_POST_CHAIN; main.cpp maps --post-chain onto it), so one
+     * source of truth survives the config reset in this function. */
+    post_chain = RuntimeConfig::parse_post_chain(getenv("GHOSTLOCK_POST_CHAIN"));
+
     return 0;
+}
+
+/* Wire values shared with the Kotlin side (PostChain.wireName). An empty or
+ * unknown value keeps the historical Full chain; the setter below overrides
+ * this when --post-chain was passed on the command line. */
+ghostlock::config::PostChainMode ghostlock::config::RuntimeConfig::parse_post_chain(
+    const char *value) noexcept {
+    if (!value) return PostChainMode::Full;
+    const std::string_view view(value);
+    if (view == "script") return PostChainMode::Script;
+    if (view == "permissive") return PostChainMode::PermissiveOnly;
+    return PostChainMode::Full;
 }
 
 /* Log the immutable runtime snapshot. Input: initialized config; output: logs. */
@@ -112,4 +129,6 @@ void ghostlock::config::RuntimeConfig::log() const {
     pr_info("cpu pair: main=%d consumer=%d\n", main_cpu, consumer_cpu);
     pr_info("runtime home=%s script=%s\n", home_dir.c_str(),
             root_script_path.c_str());
+    pr_info("post-chain: %s\n", post_chain_script() ? "script"
+                      : post_chain_permissive_only() ? "permissive" : "full");
 }

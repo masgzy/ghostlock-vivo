@@ -2,6 +2,7 @@ package io.github.masgzy.ghostlock.vivo.data.ota
 
 import io.airlift.compress.zstd.ZstdOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -259,4 +260,88 @@ class OtaPayloadExtractorTest {
         assertEquals(PayloadBinUtils.OP_REPLACE_ZSTD, ops[0].type)
         assertEquals(4096L, ops[0].dataLength)
     }
+    /* ---- legacy BLOCK layout (ota-type=BLOCK, recovery .dat packages) ---- */
+
+    /** ZipOutputStream helper that DEFLATEs entries, mirroring the legacy
+     * BLOCK packages (boot.img method=8, firmware-update sidecars). */
+    private fun deflatedZip(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, data) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `block package without payload extracts boot xbl_config and reports missing vendor_boot`() = runBlocking {
+        val bootData = ByteArray(256 * 1024) { (it * 7).toByte() }
+        val xblData = ByteArray(64 * 1024) { 'X'.code.toByte() }
+        val zip = deflatedZip(
+            "META-INF/com/android/metadata" to "ota-type=BLOCK".toByteArray(),
+            "boot.img" to bootData,
+            "system.new.dat" to ByteArray(128),
+            "firmware-update/xbl_config.elf" to xblData,
+        )
+
+        val logs = mutableListOf<String>()
+        val result = OtaPayloadExtractor.extractPartitions(
+            url = "https://example.invalid/block-ota.zip",
+            workDir = tmp.root,
+            onLog = { logs.add(it) },
+            reader = InMemoryReader(zip),
+        )
+
+        assertArrayEquals(bootData, result.bootFile.readBytes())
+        assertArrayEquals(xblData, result.xblConfigFile!!.readBytes())
+        assertNull(result.vendorBootFile)
+        assertNull(result.uefiFile)
+        assertTrue(logs.any { it.contains("legacy BLOCK OTA package") })
+        assertTrue(logs.any { it.contains("vendor_boot: not present in this package layout") })
+        assertTrue(logs.any { it.contains("extracted boot=") && it.contains("from BLOCK package") })
+    }
+
+    @Test
+    fun `block package falls back to uefi_sec when xbl_config is absent`() = runBlocking {
+        val bootData = ByteArray(32 * 1024) { 3 }
+        val uefiData = ByteArray(4096) { 'E'.code.toByte() }
+        val zip = deflatedZip(
+            "boot.img" to bootData,
+            "firmware-update/uefi_sec.mbn" to uefiData,
+        )
+
+        val result = OtaPayloadExtractor.extractPartitions(
+            url = "https://example.invalid/block-ota-2.zip",
+            workDir = tmp.root,
+            onLog = {},
+            reader = InMemoryReader(zip),
+        )
+
+        assertArrayEquals(bootData, result.bootFile.readBytes())
+        assertArrayEquals(uefiData, result.uefiFile!!.readBytes())
+        assertNull(result.xblConfigFile)
+        assertNull(result.vendorBootFile)
+    }
+
+    @Test
+    fun `package with neither payload nor boot img is refused`() = runBlocking {
+        val zip = deflatedZip("system.new.dat" to ByteArray(64))
+        var thrown: IOException? = null
+        try {
+            OtaPayloadExtractor.extractPartitions(
+                url = "https://example.invalid/not-an-ota.zip",
+                workDir = tmp.root,
+                onLog = {},
+                reader = InMemoryReader(zip),
+            )
+        } catch (error: IOException) {
+            thrown = error
+        }
+        assertNotNull(thrown)
+        assertTrue(thrown!!.message!!.contains("boot.img"))
+    }
+
 }

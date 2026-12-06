@@ -51,9 +51,13 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         forceAttack: Boolean,
         profileBlob: ByteArray,
         debugDir: String?,
+        postChain: String,
         callback: IGhostlockCallback,
         statusCallback: IGhostlockStatusCallback,
-    ) = runExploitAsManager(primaryCpu, consumerCpu, safeMode, forceAttack, profileBlob, debugDir, null, callback, statusCallback)
+    ) = runExploitAsManager(
+        primaryCpu, consumerCpu, safeMode, forceAttack, profileBlob, debugDir, null,
+        postChain, callback, statusCallback,
+    )
 
     override fun runExploitAsManager(
         primaryCpu: Int,
@@ -63,6 +67,7 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         profileBlob: ByteArray,
         debugDir: String?,
         managerPackage: String?,
+        postChain: String,
         callback: IGhostlockCallback,
         statusCallback: IGhostlockStatusCallback,
     ) {
@@ -143,6 +148,7 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                         if (ksudPath != null) {
                             environment()["GHOSTLOCK_KSUD"] = ksudPath.absolutePath
                         }
+                        environment()["GHOSTLOCK_POST_CHAIN"] = postChain
                     }
                     .start()
                     .let { process ->
@@ -412,6 +418,7 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         symsTable: String?,
         safeMode: Boolean,
         allowAnyKernel: Boolean,
+        postChain: String,
         callback: IGhostlockCallback,
     ) {
         Thread({
@@ -444,9 +451,23 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     callback.onLog("<t> ic-syms table staged (${symsTable.length} bytes)")
                 }
 
-                val handoff = File(work, "ghostlock-ksu.sh")
-                handoff.writeText(ksuHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch))
+                /* 后利用链: "script" runs the rooted child through the
+                 * user's /data/local/tmp/ghostlock-post.sh (a fresh default
+                 * action when absent) and never late-loads; anything else is
+                 * the historical full handoff (ksud late-load + manager). */
+                val postIsScript = postChain.trim() == "script"
+                val handoff = File(work, if (postIsScript) "ghostlock-post-wrap.sh" else "ghostlock-ksu.sh")
+                handoff.writeText(
+                    if (postIsScript) {
+                        postScriptHandoff(work.absolutePath)
+                    } else {
+                        ksuHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch)
+                    },
+                )
                 handoff.setExecutable(true, false)
+                if (postIsScript) {
+                    callback.onLog("<t> post-chain: script mode (no late-load; /data/local/tmp/ghostlock-post.sh honoured)")
+                }
 
                 /* Preflight: a vendored core answers `t98260 info` with an
                  * [info] banner before anything touches the kernel. An
@@ -641,239 +662,6 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         return target
     }
 
-    /* ---- Vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560) ----
-     *
-     * Both cores hardcode the offsets of exactly one kernel build
-     * (6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k). Running them
-     * on any other kernel sends garbage through the write primitives, so
-     * the shell-side gate below refuses BEFORE staging anything — this is
-     * the authoritative check (the app-side state is only a preview).
-     * 99491 additionally needs a writable /dev/uhid and tracefs (shell
-     * domain, same as the TimerRoot chain); 64560 self-gates on
-     * ro.build.fingerprint before its first kernel write and has a safe
-     * --preflight mode used by the debug screen.
-     */
-
-    /** Chunked upload of the user-imported KSU module image (.ko). */
-    override fun pushCvePayload(chunk: ByteArray, offset: Int, total: Int, exploitId: String) {
-        try {
-            val work = timerRootWorkDir()
-            val staged = File(work, "$exploitId-ko")
-            if (offset == 0) staged.delete()
-            require(offset == staged.length().toInt()) {
-                "push out of order: have ${staged.length()}, got offset $offset"
-            }
-            require(offset + chunk.size <= total) { "push exceeds declared total $total" }
-            FileOutputStream(staged, true).use { it.write(chunk) }
-            if (staged.length().toInt() == total) {
-                staged.setReadable(true, false)
-            }
-        } catch (_: Exception) {
-            /* Fire-and-forget like the rest of the push surface; the next
-             * run stages from whatever is current and logs the state. */
-        }
-    }
-
-    /** Drops the shell-side imported .ko of one backend. */
-    override fun clearCvePayload(exploitId: String) {
-        runCatching {
-            File(timerRootWorkDir(), "$exploitId-ko").delete()
-        }
-    }
-
-    private fun shellKernelRelease(): String = runCatching {
-        ProcessBuilder("uname", "-r").start().inputStream.bufferedReader().useLines { lines ->
-            lines.firstOrNull()?.trim().orEmpty()
-        }
-    }.getOrDefault(System.getProperty("os.version", "").orEmpty())
-
-    private fun shellDeviceCodename(): String = runCatching {
-        ProcessBuilder("getprop", "ro.product.device").start()
-            .inputStream.bufferedReader().useLines { lines ->
-                lines.firstOrNull()?.trim().orEmpty()
-            }
-    }.getOrDefault("")
-
-    override fun runCveBackend(
-        exploitId: String,
-        managerApk: String?,
-        ksudEntry: String?,
-        managerPackage: String?,
-        callback: IGhostlockCallback,
-    ) {
-        Thread({
-            if (!claimRun(callback::onLog, "<c>")) {
-                callback.onLog("<c> error: another GhostLock process is already running")
-                callback.onComplete(1)
-                return@Thread
-            }
-            val exitCode = runCatching {
-                require(Process.myUid() == Process.SHELL_UID) {
-                    "Shizuku UserService uid=${Process.myUid()}, expected ${Process.SHELL_UID}"
-                }
-                val chain = io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.byExploitId(exploitId)
-                requireNotNull(chain) { "unknown cve backend id: $exploitId" }
-                val binaryName = requireNotNull(
-                    io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.BINARY_NAME[chain],
-                ) { "no packaged binary for $exploitId" }
-
-                /* Authoritative gate #1: exact kernel release. These cores
-                 * hardcode one build's offsets; the gate runs before any
-                 * staging so a mismatch is a refusal, never a crash. */
-                val kernel = shellKernelRelease()
-                callback.onLog("<c> $exploitId: kernel=$kernel device=${shellDeviceCodename()}")
-                val kernelOk =
-                    kernel == io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE
-                val device = shellDeviceCodename()
-                val deviceOk =
-                    io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.deviceWhitelisted(chain, device)
-                if (!kernelOk || !deviceOk) {
-                    callback.onLog(
-                        "<c> error: this backend targets the " +
-                            io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE +
-                            " build only (offsets are hardcoded; " +
-                            "devices: " +
-                            io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.DEVICE_CODENAMES[chain]
-                                ?.joinToString("/") + ")",
-                    )
-                    callback.onLog("<c> error: kernel match=$kernelOk device match=$deviceOk — refusing to run")
-                    return@runCatching 2
-                }
-
-                val work = timerRootWorkDir()
-                val library = File(context.applicationInfo.nativeLibraryDir, binaryName)
-                require(library.isFile && library.length() > 0) {
-                    "missing vendored core: ${library.absolutePath}"
-                }
-                val exploit = File(work, exploitId)
-                installExecutable(library, exploit)
-                callback.onLog("<c> staged $binaryName (${library.length()} bytes)")
-
-                /* 64560's own fingerprint gate stays the final authority; the
-                 * app-side kernel whitelist above is only the fast path. Its
-                 * --preflight answers before any race starts. */
-                if (exploitId == "prague64560") {
-                    preflightPrague64560(work, exploit, callback)
-                }
-
-                /* Optional KSU module payload: staged chunked by the runner
-                 * into <exploitId>-ko. Without it both chains still reach
-                 * uid 0, but the KSU late-load fails and no manager can
-                 * take over — unless a KernelSU-family manager daemon is
-                 * present, in which case the handoff script runs
-                 * "ksud late-load" (the libksud.so route: the daemon embeds
-                 * the module paired with its build), so no manual import
-                 * is needed. An imported .ko always wins and keeps the
-                 * upstream finit_module path. */
-                val payload = File(work, "$exploitId-ko")
-                val ksud = stageKsud(work, managerApk, ksudEntry, managerPackage, callback)
-                val daemonIsApatch = ksud?.let { ManagerScanner.isApatch(it) } ?: false
-                val managerPkg = resolveManagerPackage(managerPackage)
-                val hasPayload = payload.isFile && payload.length() > 0
-                var lateloadScript: File? = null
-                if (!hasPayload) {
-                    if (ksud != null && !daemonIsApatch) {
-                        val handoff = File(work, "cve-ksu-handoff.sh")
-                        handoff.writeText(ksuHandoffScript(work.absolutePath, safeMode = false, managerPkg, daemonIsApatch))
-                        handoff.setExecutable(true, false)
-                        lateloadScript = handoff
-                        callback.onLog("<c> KSU module: ksud late-load (auto, no .ko import needed)")
-                    } else if (daemonIsApatch) {
-                        callback.onLog(
-                            "<c> note: APatch apd has no late-load; import a matching .ko or use a KernelSU-family manager",
-                        )
-                    }
-                }
-
-                val env = buildMap<String, String> {
-                    put("HOME", work.absolutePath)
-                    put("TMPDIR", work.absolutePath)
-                    if (hasPayload) {
-                        val stagedKo = File(work, "$exploitId-ksu.ko")
-                        payload.copyTo(stagedKo, overwrite = true)
-                        put("KSU_MODULE", stagedKo.absolutePath)
-                        callback.onLog("<c> KSU module staged (${payload.length()} bytes)")
-                    } else if (lateloadScript != null) {
-                        /* Vendored core patch: with KSU_LATELOAD_CMD set the
-                         * core skips finit_module and execs the handoff
-                         * script once its root cred lands. */
-                        put("KSU_LATELOAD_CMD", "sh '${lateloadScript.absolutePath}'")
-                    } else {
-                        callback.onLog(
-                            "<c> note: no KSU module payload imported and no KernelSU-family daemon found — the chain " +
-                                "will reach uid 0 but cannot load the manager's kernel module (import a matching .ko first)",
-                        )
-                    }
-                    /* 99491 installs ksud itself (KSUD_SRC → /data/adb/ksud)
-                     * before finit_module; 64560 has no install step. */
-                    if (exploitId == "wacomuaf") {
-                        ksud?.let { put("KSUD_SRC", it.absolutePath) }
-                        put("KSU_LABEL", managerPkg ?: "KernelSU")
-                    }
-                }
-                val log = File(work, "$exploitId.log")
-                log.delete()
-                callback.onLog("<c> launching $exploitId (full chain)")
-                val process = ProcessBuilder(listOf(exploit.absolutePath))
-                    .directory(work)
-                    .redirectErrorStream(true)
-                    .redirectOutput(log)
-                    .apply { environment().putAll(env) }
-                    .start()
-                val relayState = RelayState()
-                val tailer = Thread({
-                    relayFile(log, relayState, callback)
-                }, "cve-backend-tailer").apply { isDaemon = true; start() }
-                val code = process.waitFor()
-                tailer.interrupt()
-                tailer.join(1000)
-                relayNewLines(log, relayState, callback)
-                code
-            }.getOrElse { error ->
-                runCatching { callback.onLog("<c> error: ${error.message}") }
-                1
-            }
-            releaseRun()
-            runCatching { callback.onComplete(exitCode) }
-        }, "cve-backend-runner").start()
-    }
-
-    /**
-     * `--preflight` of the vendored 64560 core: it validates the environment
-     * (fingerprint profile gate, uhid gate, cpus) and exits BEFORE the race
-     * starts — upstream documents it as `race_not_started=1
-     * kernel_writes=0`. A foreign binary that answers nothing here is not
-     * this repository's build.
-     */
-    private fun preflightPrague64560(
-        work: File,
-        exploit: File,
-        callback: IGhostlockCallback,
-    ) {
-        val log = File(work, "prague64560-preflight.log")
-        log.delete()
-        val process = ProcessBuilder(listOf(exploit.absolutePath, "--preflight"))
-            .directory(work)
-            .redirectErrorStream(true)
-            .redirectOutput(log)
-            .start()
-        if (!process.waitFor(8, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-        }
-        val lines = runCatching { log.readLines() }.getOrDefault(emptyList())
-        lines.filter { it.isNotBlank() }.take(40).forEach { line ->
-            runCatching { callback.onLog(line) }
-        }
-        if (lines.none { it.contains("PREFLIGHT_PASS") } &&
-            lines.none { it.contains("TARGET_PROFILE_GATE_PASS") }
-        ) {
-            callback.onLog(
-                "<c> note: preflight did not report PREFLIGHT_PASS — the run will " +
-                    "likely be refused by the binary's own profile gate",
-            )
-        }
-    }
-
     /** Forwards a growing log file to the app without blocking the exploit. */
     private fun relayFile(
         logFile: File,
@@ -1022,6 +810,42 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     )
                 }
             }
+    }
+
+    /**
+     * 后利用链 "script" 模式的 handoff：root 子进程不 late-load 任何管理器，
+     * 只执行用户放在 /data/local/tmp/ghostlock-post.sh 的脚本（没有就跑默认
+     * 动作：验证 uid=0、缓存 /proc/iomem、报告后结束）。整条链随重启失效。
+     */
+    private fun postScriptHandoff(homeDir: String): String {
+        return buildString {
+            append("#!/system/bin/sh\n")
+            append("HOME_DIR='").append(homeDir).append("'\n")
+            append("LOG=\"\$HOME_DIR/ksu-load.log\"\n")
+            append("POST=/data/local/tmp/ghostlock-post.sh\n")
+            append("echo \"[*] post-chain=script uid=\$(id -u)\" >>\"\$LOG\"\n")
+            append("chmod 644 \"\$LOG\" 2>/dev/null\n")
+            append("if [ -f \"\$POST\" ]; then\n")
+            append("  chmod 755 \"\$POST\" 2>/dev/null\n")
+            append("  echo \"[*] running \$POST\" >>\"\$LOG\"\n")
+            append("  sh \"\$POST\" >>\"\$LOG\" 2>&1\n")
+            append("  echo \"[*] \$POST exit=\$?\" >>\"\$LOG\"\n")
+            append("else\n")
+            append("  echo '[*] no ghostlock-post.sh; running the default temp-root action' >>\"\$LOG\"\n")
+            append("  echo \"[*] uname=\$(uname -r) selinux=\$(getenforce 2>/dev/null)\" >>\"\$LOG\"\n")
+            append("  echo \"[*] seccomp=\$(grep '^Seccomp:' /proc/self/status 2>/dev/null)\" >>\"\$LOG\"\n")
+            append("  echo \"# \$(uname -r)\" >\"\$HOME_DIR/.ghostlock_iomem.new\"\n")
+            append("  if cat /proc/iomem >>\"\$HOME_DIR/.ghostlock_iomem.new\" 2>/dev/null && \\\n")
+            append("     grep -q 'System RAM' \"\$HOME_DIR/.ghostlock_iomem.new\"; then\n")
+            append("    mv \"\$HOME_DIR/.ghostlock_iomem.new\" \"\$HOME_DIR/.ghostlock_iomem\"\n")
+            append("    echo '[+] iomem cached for the next GhostLock run' >>\"\$LOG\"\n")
+            append("  else\n")
+            append("    rm -f \"\$HOME_DIR/.ghostlock_iomem.new\"\n")
+            append("  fi\n")
+            append("  echo '[+] temporary root verified; reboot to drop it' >>\"\$LOG\"\n")
+            append("fi\n")
+            append("echo '[*] script-mode handoff done (volatile root; no late-load)' >>\"\$LOG\"\n")
+        }
     }
 
     /**

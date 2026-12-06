@@ -83,10 +83,44 @@ object OtaPayloadExtractor {
 
         onLog("locating payload metadata (file size: ${formatSize(fileLength)})...")
 
-        // 1. Determine payload.bin start offset within the file
-        val payloadStart = locatePayloadStart(reader, url, fileLength, onLog)
+        /* Two full-package layouts exist. The A/B package (ota-type=AB)
+         * centers on a stored payload.bin (CrAU) that update_engine consumes;
+         * the legacy BLOCK package (ota-type=BLOCK) is a recovery zip whose
+         * boot image is the direct `boot.img` entry and whose phys-load
+         * sidecars live under firmware-update/ (xbl_config.elf,
+         * uefi_sec.mbn). The central directory tells them apart before any
+         * data is pulled: no payload.bin entry means the BLOCK path. */
+        val zip = readZipDirectory(reader, url, fileLength, onLog)
+        if (zip.directPayload) {
+            return extractFromPayloadAt(reader, url, fileLength, 0L, workDir, onLog, wantVendorBoot, candidates)
+        }
+        val payloadEntry = zip.entries[PayloadBinUtils.PAYLOAD_ENTRY]
+        if (payloadEntry == null) {
+            return extractBlockPackage(reader, url, fileLength, zip, workDir, onLog, wantVendorBoot, candidates)
+        }
 
-        // 2. Read payload header (24 bytes)
+        // 1. Determine payload.bin start offset within the file
+        val payloadStart = entryDataOffset(reader, url, payloadEntry, PayloadBinUtils.PAYLOAD_ENTRY)
+        onLog("located payload.bin in OTA zip at offset $payloadStart (${formatSize(payloadEntry.uncompressedSize)})")
+
+        return extractFromPayloadAt(reader, url, fileLength, payloadStart, workDir, onLog, wantVendorBoot, candidates)
+    }
+
+    /** Shared A/B payload flow from one resolved payload.bin start offset. */
+    private suspend fun extractFromPayloadAt(
+        reader: HttpRangeReader,
+        url: String,
+        fileLength: Long,
+        payloadStart: Long,
+        workDir: File,
+        onLog: (String) -> Unit,
+        wantVendorBoot: Boolean,
+        candidates: Set<String>,
+    ): ExtractedPartitions {
+        if (fileLength <= payloadStart) {
+            throw IOException("payload start offset $payloadStart is outside the file")
+        }
+
         val headerBytes =
             reader.read(url, payloadStart, PayloadBinUtils.HEADER_SIZE) ?: throw IOException("Failed to read payload.bin header at offset $payloadStart")
         val payloadHeader = PayloadBinUtils.parseHeader(headerBytes) ?: throw IOException("Invalid payload.bin header (missing CrAU magic)")
@@ -342,17 +376,103 @@ object OtaPayloadExtractor {
         return out
     }
 
-    private suspend fun locatePayloadStart(
-        reader: HttpRangeReader, url: String, fileLength: Long, onLog: (String) -> Unit
-    ): Long {
+
+    /**
+     * Parses every central-directory entry (no name filter). The legacy BLOCK
+     * package layout (recovery `.dat` + transfer lists, `ota-type=BLOCK`)
+     * carries no payload.bin, so the package kind is decided by which entry
+     * names exist: boot.img or the firmware-update sidecars vs payload.bin.
+     * Mirrors ZipFileUtils.locateEntries minus the name filter.
+     */
+    private fun locateAllEntries(bytes: ByteArray): Map<String, ZipFileUtils.CdEntry> {
+        val results = LinkedHashMap<String, ZipFileUtils.CdEntry>()
+        var pos = 0
+        while (pos + 46 <= bytes.size) {
+            if ((bytes.getIntLe(pos).toLong() and 0xFFFFFFFFL) != 0x02014b50L) break
+
+            val method = bytes.getShortLe(pos + 10).toInt() and 0xFFFF
+            var compressedSize = bytes.getIntLe(pos + 20).toLong() and 0xFFFFFFFFL
+            var uncompressedSize = bytes.getIntLe(pos + 24).toLong() and 0xFFFFFFFFL
+            val fileNameLength = bytes.getShortLe(pos + 28).toInt() and 0xFFFF
+            val extraFieldLength = bytes.getShortLe(pos + 30).toInt() and 0xFFFF
+            val fileCommentLength = bytes.getShortLe(pos + 32).toInt() and 0xFFFF
+            var localHeaderOffset = bytes.getIntLe(pos + 42).toLong() and 0xFFFFFFFFL
+
+            val fileNameStartPos = pos + 46
+            if (fileNameStartPos + fileNameLength > bytes.size) break
+
+            val currentFileName = bytes.decodeToString(fileNameStartPos, fileNameStartPos + fileNameLength)
+            val extraStart = fileNameStartPos + fileNameLength
+            val extraEnd = minOf(extraStart + extraFieldLength, bytes.size)
+            if (uncompressedSize == 0xFFFFFFFFL || compressedSize == 0xFFFFFFFFL || localHeaderOffset == 0xFFFFFFFFL) {
+                var extraPos = extraStart
+                while (extraPos + 4 <= extraEnd) {
+                    val id = bytes.getShortLe(extraPos).toInt() and 0xFFFF
+                    val size = bytes.getShortLe(extraPos + 2).toInt() and 0xFFFF
+                    val dataStart = extraPos + 4
+                    if (dataStart + size > extraEnd) break
+                    if (id == 0x0001) {
+                        var fieldPos = dataStart
+                        if (uncompressedSize == 0xFFFFFFFFL && fieldPos + 8 <= dataStart + size) {
+                            uncompressedSize = bytes.getLongLe(fieldPos); fieldPos += 8
+                        }
+                        if (compressedSize == 0xFFFFFFFFL && fieldPos + 8 <= dataStart + size) {
+                            compressedSize = bytes.getLongLe(fieldPos); fieldPos += 8
+                        }
+                        if (localHeaderOffset == 0xFFFFFFFFL && fieldPos + 8 <= dataStart + size) {
+                            localHeaderOffset = bytes.getLongLe(fieldPos)
+                        }
+                        break
+                    }
+                    extraPos = dataStart + size
+                }
+            }
+            results[currentFileName] = ZipFileUtils.CdEntry(
+                fileName = currentFileName,
+                localHeaderOffset = localHeaderOffset,
+                compressedSize = compressedSize,
+                uncompressedSize = uncompressedSize,
+                method = method,
+            )
+            pos = fileNameStartPos + fileNameLength + extraFieldLength + fileCommentLength
+        }
+        return results
+    }
+
+    private fun ByteArray.getIntLe(pos: Int): Int {
+        return (this[pos].toInt() and 0xFF) or ((this[pos + 1].toInt() and 0xFF) shl 8) or
+            ((this[pos + 2].toInt() and 0xFF) shl 16) or ((this[pos + 3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun ByteArray.getShortLe(pos: Int): Int {
+        return ((this[pos].toInt() and 0xFF) or ((this[pos + 1].toInt() and 0xFF) shl 8))
+    }
+
+    private fun ByteArray.getLongLe(pos: Int): Long {
+        return (getIntLe(pos).toLong() and 0xFFFFFFFFL) or (getIntLe(pos + 4).toLong() shl 32)
+    }
+
+    /** Central-directory view of one package; `entries` keeps every name so
+     * the caller can decide the layout (payload.bin vs boot.img) itself.
+     * [directPayload] marks a bare payload.bin document (no zip wrapper). */
+    data class ZipDirectory(
+        val entries: Map<String, ZipFileUtils.CdEntry>,
+        val directPayload: Boolean = false,
+    )
+
+    /** Reads the ZIP tail and central directory, returning every entry. The
+     * caller decides whether the package is the A/B payload layout or the
+     * legacy BLOCK layout; both need the same directory. */
+    private suspend fun readZipDirectory(
+        reader: HttpRangeReader, url: String, fileLength: Long, onLog: (String) -> Unit,
+    ): ZipDirectory {
         // Probe head first: is it already a raw payload.bin?
         val headBytes = reader.read(url, 0L, 4)
         if (headBytes != null && headBytes.size >= 4 && headBytes.contentEquals(PayloadBinUtils.PAYLOAD_MAGIC)) {
             onLog("detected direct payload.bin")
-            return 0L
+            return ZipDirectory(emptyMap(), directPayload = true)
         }
 
-        // Locate via ZIP Central Directory
         val tailSize = min(fileLength, END_BYTES_SIZE.toLong()).toInt()
         val tailBytes = reader.read(url, fileLength - tailSize, tailSize) ?: throw IOException("Failed to read ZIP tail from remote file")
 
@@ -362,31 +482,158 @@ object OtaPayloadExtractor {
         }
 
         val cdBytes = reader.read(url, cd.offset, cd.size.toInt()) ?: throw IOException("Failed to read ZIP Central Directory (${cd.size} bytes)")
-
-        val entry = ZipFileUtils.locateEntries(
-            cdBytes, setOf(PayloadBinUtils.PAYLOAD_ENTRY)
-        )[PayloadBinUtils.PAYLOAD_ENTRY] ?: throw IOException("Remote OTA ZIP does not contain '${PayloadBinUtils.PAYLOAD_ENTRY}'")
-
-        if (entry.method != 0) {
-            throw IOException("payload.bin in remote ZIP must be Stored (uncompressed), found compression method ${entry.method}")
+        val entries = locateAllEntries(cdBytes)
+        if (entries.isEmpty()) {
+            throw IOException("ZIP Central Directory carries no entries")
         }
+        return ZipDirectory(entries)
+    }
 
+    /** Resolves one entry's data offset: its local file header plus the
+     * header's own length (name + extra fields). */
+    private suspend fun entryDataOffset(
+        reader: HttpRangeReader, url: String, entry: ZipFileUtils.CdEntry, name: String,
+    ): Long {
         val headerOffset = entry.localHeaderOffset
-        if (headerOffset !in 0..<fileLength) {
-            throw IOException("Invalid local header offset in ZIP: $headerOffset")
-        }
-
-        val probeSize = min(fileLength - headerOffset, LOCAL_HEADER_PROBE_SIZE.toLong()).toInt()
-        val localHeaderBytes = reader.read(url, headerOffset, probeSize) ?: throw IOException("Failed to read local file header for payload.bin")
-
+        val probeSize = LOCAL_HEADER_PROBE_SIZE
+        val localHeaderBytes = reader.read(url, headerOffset, probeSize)
+            ?: throw IOException("Failed to read local file header for $name")
         val internalOffset = ZipFileUtils.locateLocalFileOffset(localHeaderBytes)
-        if (internalOffset !in 0..probeSize.toLong()) {
-            throw IOException("Failed to parse local file header offset for payload.bin")
+        if (internalOffset <= 0) {
+            throw IOException("Failed to parse local file header offset for $name")
+        }
+        return headerOffset + internalOffset
+    }
+
+    /**
+     * Legacy BLOCK full package (ota-type=BLOCK, recovery `.dat` layout):
+     * boot.img is a plain zip entry (usually Deflate), and the physical-load
+     * sidecars are firmware-update/xbl_config.elf and firmware-update/
+     * uefi_sec.mbn. There is no vendor_boot entry — GKI-era partitions live
+     * inside the payload.bin layout only — and the vr.ko module a vivo
+     * vendor_boot would carry is not extractable here without pulling the
+     * multi-gigabyte vendor.new.dat splats, so the runtime vr probe keeps its
+     * own on-device fallback. Entries stream through [RangeChunkStream]
+     * exactly like the payload path: a Deflate entry inflates chunk-by-chunk
+     * (ZIP entries carry raw deflate, so the inflater runs headerless), a
+     * stored entry copies straight to disk.
+     */
+    private suspend fun extractBlockPackage(
+        reader: HttpRangeReader,
+        url: String,
+        fileLength: Long,
+        zip: ZipDirectory,
+        workDir: File,
+        onLog: (String) -> Unit,
+        wantVendorBoot: Boolean,
+        candidates: Set<String>,
+    ): ExtractedPartitions {
+        val bootEntry = zip.entries["boot.img"]
+            ?: throw IOException(
+                "Neither payload.bin nor boot.img found — not a full OTA package " +
+                    "(a bare boot.img goes through the local-image parse instead)"
+            )
+        onLog("detected legacy BLOCK OTA package (recovery .dat layout, no payload.bin)")
+
+        val xblEntry = zip.entries["firmware-update/xbl_config.elf"]
+            ?.takeIf { "xbl_config" in candidates }
+        val uefiEntry = zip.entries["firmware-update/uefi_sec.mbn"]
+            ?.takeIf { "uefi" in candidates && xblEntry == null }
+        if (wantVendorBoot) {
+            onLog("vendor_boot: not present in this package layout (BLOCK packages predate GKI vendor_boot)")
         }
 
-        val payloadStart = headerOffset + internalOffset
-        onLog("located payload.bin in OTA zip at offset $payloadStart (${formatSize(entry.uncompressedSize)})")
-        return payloadStart
+        val timestamp = System.currentTimeMillis()
+        var bootFile: File? = null
+        var xblConfigFile: File? = null
+        var uefiFile: File? = null
+
+        try {
+            val jobs = buildList {
+                add(Triple("boot", "boot.img", bootEntry))
+                xblEntry?.let { add(Triple("xbl_config", "firmware-update/xbl_config.elf", it)) }
+                uefiEntry?.let { add(Triple("uefi", "firmware-update/uefi_sec.mbn", it)) }
+            }
+            val totalBytes = jobs.sumOf { it.third.compressedSize }
+            var doneBytes = 0L
+            var lastLogTime = 0L
+            fun reportProgress(force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                if (force || now - lastLogTime >= 2000) {
+                    lastLogTime = now
+                    val percent = if (totalBytes > 0) doneBytes.toDouble() / totalBytes * 100.0 else 0.0
+                    onLog(
+                        "download: ${formatSize(doneBytes)} / ${formatSize(totalBytes)} (" +
+                            String.format(Locale.US, "%.1f", percent) + "%)"
+                    )
+                }
+            }
+
+            for ((name, entryName, entry) in jobs) {
+                val outFile = File(workDir, "ghostlock_ota_${name}_$timestamp.img")
+                val dataStart = entryDataOffset(reader, url, entry, entryName)
+                if (dataStart + entry.compressedSize > fileLength) {
+                    throw IOException("entry $entryName overruns the package bounds")
+                }
+                withContext(Dispatchers.IO) {
+                    val job = coroutineContext[Job]
+                    val fetchAt: (Long, Int) -> ByteArray? = { offset, size ->
+                        if (job?.isActive == false) {
+                            throw CancellationException("block package extraction cancelled")
+                        }
+                        runBlocking { reader.read(url, dataStart + offset, size) }
+                    }
+                    val stream = RangeChunkStream(entry.compressedSize) { position, size ->
+                        fetchAt(position, size)?.also { chunk ->
+                            doneBytes += chunk.size
+                            reportProgress()
+                        }
+                    }
+                    val inflated = when (entry.method) {
+                        0 -> stream
+                        8 -> java.util.zip.InflaterInputStream(
+                            stream,
+                            java.util.zip.Inflater(true),
+                            COPY_BUFFER.toInt(),
+                        )
+
+                        else -> throw IOException(
+                            "entry $entryName uses unsupported compression method ${entry.method}"
+                        )
+                    }
+                    inflated.use { input ->
+                        java.io.FileOutputStream(outFile).use { output ->
+                            input.copyTo(output, COPY_BUFFER)
+                        }
+                    }
+                }
+                if (outFile.length() != entry.uncompressedSize) {
+                    onLog(
+                        "warning: $name extracted ${outFile.length()} bytes, " +
+                            "directory said ${entry.uncompressedSize}"
+                    )
+                }
+                when (name) {
+                    "boot" -> bootFile = outFile
+                    "xbl_config" -> xblConfigFile = outFile
+                    else -> uefiFile = outFile
+                }
+                onLog("extracted $name=${outFile.name} (${formatSize(outFile.length())}) from BLOCK package")
+            }
+            reportProgress(force = true)
+            return ExtractedPartitions(
+                bootFile = bootFile!!,
+                xblConfigFile = xblConfigFile,
+                vendorBootFile = null,
+                uefiFile = uefiFile,
+            )
+        } catch (error: CancellationException) {
+            cleanupPartial(bootFile, xblConfigFile, null, uefiFile)
+            throw error
+        } catch (error: Throwable) {
+            cleanupPartial(bootFile, xblConfigFile, null, uefiFile)
+            throw error
+        }
     }
 
     private fun writeExtents(

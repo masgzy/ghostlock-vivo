@@ -12,10 +12,13 @@ import io.github.masgzy.ghostlock.vivo.BuildConfig
 import io.github.masgzy.ghostlock.vivo.BuildInfo
 import io.github.masgzy.ghostlock.vivo.data.ManagerScanner
 import io.github.masgzy.ghostlock.vivo.domain.model.CpuPair
-import io.github.masgzy.ghostlock.vivo.domain.model.CveBackendState
 import io.github.masgzy.ghostlock.vivo.domain.model.DebugSettings
 import io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain
 import io.github.masgzy.ghostlock.vivo.domain.model.KsudLibraryEntry
+import io.github.masgzy.ghostlock.vivo.domain.model.PostChain
+import io.github.masgzy.ghostlock.vivo.domain.model.postChainFromWire
+import io.github.masgzy.ghostlock.vivo.domain.model.postChainOptions
+import io.github.masgzy.ghostlock.vivo.domain.model.wireName
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootArchivedTable
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootBinarySource
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootState
@@ -107,6 +110,7 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
          * next launch to read. HOCON/JSON. */
         const val RunStateFileName = ".ghostlock_run_state.json"
         const val PREF_EXPLOIT_CHAIN = "exploit_chain"
+        const val PREF_POST_CHAIN_PREFIX = "post_chain_"
         const val PREF_KSUD_ENTRY = "ksud_library_entry"
         const val PrefTimerRootAllowAnyKernel = "timerroot_allow_any_kernel"
         const val PrefLaunchManagerOnSuccess = "launch_manager_on_success"
@@ -380,6 +384,23 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         preferences.edit { putString(PREF_EXPLOIT_CHAIN, chain.name) }
     }
 
+    /** Per-chain post-exploitation mode; an unknown or unreachable stored
+     * value (e.g. after the 99491/64560 removal) falls back to FULL — the
+     * historical chain the app always ran. */
+    override fun postChain(chain: ExploitChain): PostChain {
+        val stored = preferences.getString(PREF_POST_CHAIN_PREFIX + chain.name, null)
+        return postChainFromWire(stored)
+            ?.takeIf { it in chain.postChainOptions }
+            ?: PostChain.FULL
+    }
+
+    override fun setPostChain(chain: ExploitChain, mode: PostChain) {
+        val effective = if (mode in chain.postChainOptions) mode else PostChain.FULL
+        preferences.edit {
+            putString(PREF_POST_CHAIN_PREFIX + chain.name, effective.wireName)
+        }
+    }
+
     override fun ksudLibraryChoice(): String? =
         preferences.getString(PREF_KSUD_ENTRY, null)?.takeIf { it.isNotBlank() }
 
@@ -613,130 +634,6 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         }
     }
 
-    /**
-     * 固件预检 for the vendored CVE backends: same decoder universe as
-     * [parseTimerRootSyms], but the extractor output goes to a throwaway
-     * file and only its `# build=` header survives — the live 98260 table,
-     * the archive and the uefi staging are never touched. A extracted
-     * vendor_boot is still staged: it is the vivo/iQOO firmware's vr.ko
-     * carrier and the native 43499 runtime reads it at run time.
-     */
-    override suspend fun parseBackendFirmware(
-        input: TimerRootSymsSource,
-        onLog: (String) -> Unit,
-    ): ParseResult = withContext(Dispatchers.IO) {
-        val binary = File(appContext.applicationInfo.nativeLibraryDir, ExtractBinaryName)
-        if (!binary.isFile) {
-            return@withContext ParseResult.Failed(1, "missing native binary: ${binary.absolutePath}")
-        }
-        return@withContext try {
-            val out = File(filesDir, "cve-firmware-syms.tmp")
-            var tempBoot: File? = null
-            var tempXbl: File? = null
-            var tempUefi: File? = null
-            var tempVendorBoot: File? = null
-            var localReader: LocalFileRangeReader? = null
-            try {
-                var bootPath: String
-                var xblPath: String? = null
-                var uefiPath: String? = null
-                var vendorBootPath: String? = null
-                when (input) {
-                    is TimerRootSymsSource.BootImage -> {
-                        bootPath = input.path
-                        xblPath = input.xblConfigPath
-                        uefiPath = input.uefiPath
-                        vendorBootPath = input.vendorBootPath
-                    }
-
-                    is TimerRootSymsSource.Url -> {
-                        onLog("parse OTA: ${input.url}")
-                        val extracted = extractPackagePartitions(
-                            url = input.url,
-                            onLog = onLog,
-                            reader = null,
-                        )
-                        bootPath = extracted.bootFile.also { tempBoot = it }.absolutePath
-                        xblPath = extracted.xblConfigFile?.also { tempXbl = it }?.absolutePath
-                        uefiPath = extracted.uefiFile?.also { tempUefi = it }?.absolutePath
-                        extracted.vendorBootFile?.let { vendorBoot ->
-                            tempVendorBoot = vendorBoot
-                            if (stageVendorBootFile(vendorBoot, onLog)) {
-                                vendorBoot.delete()
-                                tempVendorBoot = null
-                            }
-                        }
-                    }
-
-                    is TimerRootSymsSource.Package -> {
-                        val reader = LocalFileRangeReader(appContext.contentResolver, input.uri.toUri())
-                        localReader = reader
-                        val size = reader.fileLength("local")
-                        onLog("local package: ${OtaPayloadExtractor.formatSize(size ?: 0L)}")
-                        val extracted = extractPackagePartitions(
-                            url = "local",
-                            onLog = onLog,
-                            reader = reader,
-                        )
-                        bootPath = extracted.bootFile.also { tempBoot = it }.absolutePath
-                        xblPath = extracted.xblConfigFile?.also { tempXbl = it }?.absolutePath
-                        uefiPath = extracted.uefiFile?.also { tempUefi = it }?.absolutePath
-                        extracted.vendorBootFile?.let { vendorBoot ->
-                            tempVendorBoot = vendorBoot
-                            if (stageVendorBootFile(vendorBoot, onLog)) {
-                                vendorBoot.delete()
-                                tempVendorBoot = null
-                            }
-                        }
-                    }
-                }
-
-                onLog("<k> extract: $bootPath")
-                val code = runProcess(
-                    ProcessBuilder(
-                        buildList {
-                            add(binary.absolutePath)
-                            add(bootPath)
-                            xblPath?.let { add("--xbl-config"); add(it) }
-                            uefiPath?.let { add("--uefi"); add(it) }
-                            vendorBootPath?.let { add("--vendor-boot"); add(it) }
-                            addAll(
-                                listOf(
-                                    "--format", "ic-syms", "--out", out.absolutePath,
-                                    "--work-dir", filesDir.absolutePath,
-                                ),
-                            )
-                        },
-                    ).directory(filesDir).redirectErrorStream(true).apply {
-                        environment()["GHOSTLOCK_HOME"] = filesDir.absolutePath
-                        environment()["TMPDIR"] = filesDir.absolutePath
-                        environment()["HOME"] = filesDir.absolutePath
-                    },
-                    onLog = onLog,
-                    timeoutSeconds = 1800,
-                )
-                onLog("<k> extract exit code=$code")
-                if (code != 0 || !out.isFile) return@withContext ParseResult.Failed(code)
-                val release = out.readLines()
-                    .firstOrNull { it.startsWith("# build=") }
-                    ?.removePrefix("# build=")
-                    ?: return@withContext ParseResult.Failed(code, "table carries no build header")
-                ParseResult.Parsed(listOf(release), emptySet(), "cve-firmware-syms.tmp")
-            } finally {
-                out.delete()
-                tempBoot?.delete()
-                tempXbl?.delete()
-                tempUefi?.delete()
-                tempVendorBoot?.delete()
-                localReader?.close()
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            ParseResult.Failed(1, error.message)
-        }
-    }
-
     /** Shared package decode for the URL and local-document sources. */
     private suspend fun extractPackagePartitions(
         url: String,
@@ -927,106 +824,11 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             symsTable = syms,
             safeMode = safeModeEnabled,
             allowAnyKernel = timerRootAllowAnyKernel(),
+            postChain = postChain(ExploitChain.TIMER_ROOT).wireName,
             onLog = onLog,
         )
     }
 
-    override suspend fun cveBackendState(
-        chain: ExploitChain,
-    ): CveBackendState = withContext(Dispatchers.IO) {
-        val binaryName = CveBackendCatalog.BINARY_NAME[chain]
-            ?: return@withContext CveBackendState(chain = chain)
-        val bundled = File(appContext.applicationInfo.nativeLibraryDir, binaryName)
-            .takeIf { it.isFile && it.length() > 0 }
-        val payload = File(filesDir, CveBackendCatalog.payloadFileName(chain))
-            .takeIf { it.isFile && it.length() > 0 }
-        val release = runCatching { System.getProperty("os.version").orEmpty().trim() }
-            .getOrDefault("")
-        /* App-side preview of the ksud late-load fallback: same resolution
-         * order the UserService uses shell-side (chosen manager first, then
-         * built-ins, content-probe for the name-randomized forks). APatch's
-         * apd has no late-load, so it does not enable the fallback. */
-        val daemon = ManagerScanner.resolveDaemonBinary(
-            appContext.packageManager,
-            selectedManagerPackage(),
-        )
-        val autoLateLoad = daemon != null && !ManagerScanner.isApatch(daemon)
-        CveBackendState(
-            chain = chain,
-            binaryAvailable = bundled != null,
-            binarySizeBytes = bundled?.length() ?: 0,
-            kernelRelease = release,
-            kernelWhitelisted = CveBackendCatalog.kernelWhitelisted(chain, release),
-            /* The app cannot read ro.product.device without a shell; the
-             * authoritative device check runs in the UserService. */
-            deviceWhitelisted = null,
-            payloadImported = payload != null,
-            payloadSizeBytes = payload?.length() ?: 0,
-            autoLateLoadAvailable = autoLateLoad,
-            autoLateLoadManager = daemon?.let { managerLabel(it) },
-        )
-    }
-
-    /** Human-readable name of the manager a resolved daemon came from;
-     * falls back to the library file name when the package is unknown. */
-    private fun managerLabel(daemon: File): String {
-        val pm = appContext.packageManager
-        for (pkg in ManagerScanner.resolvePackages(selectedManagerPackage())) {
-            val dir = runCatching { pm.getApplicationInfo(pkg, 0).nativeLibraryDir }.getOrNull()
-                ?: continue
-            if (ManagerScanner.findDaemonBinaryForPackage(pkg, dir)?.absolutePath == daemon.absolutePath) {
-                return runCatching {
-                    pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
-                }.getOrDefault(pkg)
-            }
-        }
-        return daemon.name
-    }
-
-    override suspend fun importCvePayload(chain: ExploitChain, uri: String): String? =
-        withContext(Dispatchers.IO) {
-            val target = File(filesDir, CveBackendCatalog.payloadFileName(chain))
-            appContext.contentResolver.openInputStream(uri.toUri())?.use { input ->
-                FileOutputStream(target).use { output -> input.copyTo(output) }
-            } ?: throw IOException("cannot open $uri")
-            if (target.length() < 1024) {
-                target.delete()
-                throw IOException("file too small to be a KSU kernel module image")
-            }
-            target.name
-        }
-
-    override suspend fun removeCvePayload(chain: ExploitChain) = withContext(Dispatchers.IO) {
-        File(filesDir, CveBackendCatalog.payloadFileName(chain)).delete()
-        runCatching { shizukuRunner.clearCvePayload(CveBackendCatalog.EXPLOIT_ID.getValue(chain)) {} }
-        Unit
-    }
-
-    override suspend fun runExploitAsCveBackend(
-        chain: ExploitChain,
-        onLog: (String) -> Unit,
-    ): Int {
-        val exploitId = CveBackendCatalog.EXPLOIT_ID[chain]
-            ?: run {
-                onLog("<c> error: no backend configured for chain $chain")
-                return 1
-            }
-        val payload = File(filesDir, CveBackendCatalog.payloadFileName(chain))
-            .takeIf { it.isFile && it.length() > 0 }
-        val managerApk = managerApkPath()
-        if (managerApk == null) {
-            onLog("<c> warning: no manager APK found; the chain runs without ksud handoff")
-        }
-        resetRunState()
-        return shizukuRunner.runCveBackend(
-            exploitId = exploitId,
-            managerApk = managerApk,
-            ksudEntry = ksudLibraryChoice(),
-            managerPackage = selectedManagerPackage(),
-            payloadFile = payload,
-            onLog = onLog,
-        )
-    }
 
     override suspend fun installedManagers(): List<ManagerScanner.Candidate> =
         withContext(Dispatchers.IO) {
@@ -1488,7 +1290,7 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
                     resetRunState()
                     shizukuRunner.run(
                         pair, safeModeEnabled, forceAttackTest, profileBlob, debugDir,
-                        selectedManagerPackage(), archivedLog,
+                        selectedManagerPackage(), postChain(ExploitChain.GHOSTLOCK).wireName, archivedLog,
                     ) { step, status ->
                         if (status == "disabled") clearRunState() else applyRunStatus(step, status)
                     }
@@ -1710,6 +1512,8 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             if (!debugDir.isNullOrEmpty()) {
                 argv += listOf("--dump-kernel-log", debugDir)
             }
+            /* 后利用链: native reads the same wire value the shell side uses. */
+            argv += listOf("--post-chain", postChain(ExploitChain.GHOSTLOCK).wireName)
             val command = ProcessBuilder(argv)
                 .directory(workDir)
                 .redirectErrorStream(true)

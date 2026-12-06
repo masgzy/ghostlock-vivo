@@ -749,6 +749,16 @@ namespace ghostlock::session::backend {
             case StageResult::Continue:
                 break;
         }
+        /* Permissive-only (后利用链 minimal mode): W1 just flipped SELinux
+         * permissive with the one constrained write — stop right there. No
+         * vr.ko neutralizer, no victim child, no seccomp work, no handoff:
+         * the run validates the write primitive against this kernel with the
+         * smallest footprint, and the permissive state survives until reboot
+         * (getenforce in the shell confirms it). */
+        if (config::runtime_config_snapshot().post_chain_permissive_only()) {
+            pr_success("post-chain permissive-only: SELinux flipped; stopping\n");
+            return StageResult::Done;
+        }
         support::run_state::enter("w1c");
         w1c_neutralize_vr<M>(session);
         support::run_state::complete("w1c");

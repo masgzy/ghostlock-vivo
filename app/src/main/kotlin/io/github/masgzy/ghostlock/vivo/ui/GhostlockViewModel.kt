@@ -13,12 +13,14 @@ import io.github.masgzy.ghostlock.vivo.domain.model.KernelSnapshot
 import io.github.masgzy.ghostlock.vivo.domain.model.LogTone
 import io.github.masgzy.ghostlock.vivo.domain.model.OffsetImportResult
 import io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
+import io.github.masgzy.ghostlock.vivo.domain.model.PostChain
 import io.github.masgzy.ghostlock.vivo.domain.model.QuietWindow
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileConfig
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileFieldNode
 import io.github.masgzy.ghostlock.vivo.domain.model.ShizukuStatus
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootGeometry
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootSymsSource
+import io.github.masgzy.ghostlock.vivo.domain.model.postChainOptions
 import io.github.masgzy.ghostlock.vivo.domain.repository.GhostlockRepository
 import io.github.masgzy.ghostlock.vivo.domain.repository.ProfileConfigController
 import io.github.masgzy.ghostlock.vivo.domain.usecase.FormatLogUseCase
@@ -61,7 +63,7 @@ private const val PROBE_SHIZUKU_GRANT_POLL_MS = 300L
 enum class DocumentRequest {
     ImportOffsetsHocon, ImportOffsetsJson, BootImage, XblImage, PayloadImage, UefiImage,
     VendorBootImage, TimerRootBinary, TimerRootSyms, TimerRootOtaZip, TimerRootImage,
-    TimerRootPayload, CvePayload, CveFirmwareOtaZip, CveFirmwarePayload, CveFirmwareImage,
+    TimerRootPayload,
 }
 
 /** Options offered by the attachment step, in display order. The step is a
@@ -71,9 +73,9 @@ enum class DocumentRequest {
 private enum class AttachOption { START, XBL, UEFI, VENDOR_BOOT }
 
 /** Whose parse the attachment loop and the pending staged paths belong to. */
-private enum class AttachTarget { Ghostlock, TimerRoot, CveBackend }
+private enum class AttachTarget { Ghostlock, TimerRoot }
 
-private enum class ParseDialogStage { Mode, Attach, TimerRootSource, TimerRootImageMode, CveSource, CveImageMode }
+private enum class ParseDialogStage { Mode, Attach, TimerRootSource, TimerRootImageMode }
 
 class GhostlockViewModel(
     private val repository: GhostlockRepository,
@@ -108,12 +110,8 @@ class GhostlockViewModel(
     private var attachTarget = AttachTarget.Ghostlock
     /** The INPUT dialog currently open is the TimerRoot full-package URL. */
     private var timerRootUrlPending = false
-    /** The INPUT dialog currently open is the CVE-backend firmware URL. */
-    private var cveUrlPending = false
     /** Staged uri for the binary-import confirm dialog (shell-uid warning). */
     private var pendingBinaryImportUri: String? = null
-    /** Whether pendingBinaryImportUri is the t98260 binary or a CVE-backend .ko. */
-    private var pendingBinaryImportIsCvePayload = false
     /* Queued vendor_boot request, shown once the current dialog closes. */
     private var vendorBootPromptPending = false
     private var vendorBootImported = false
@@ -134,7 +132,6 @@ class GhostlockViewModel(
         }
         viewModelScope.launch {
             refreshSnapshot()
-            refreshCveBackendState()
             applyRecommendedShizuku()
             maybeSuggestShizukuForW3()
         }
@@ -1117,11 +1114,13 @@ class GhostlockViewModel(
     fun onExploitChainSelected(index: Int) {
         val chain = ExploitChain.entries.getOrElse(index) { ExploitChain.GHOSTLOCK }
         repository.setExploitChain(chain)
-        mutableState.update { it.copy(exploitChain = chain) }
-        viewModelScope.launch(Dispatchers.IO) {
-            refreshTimerRootState()
-            refreshCveBackendState()
+        mutableState.update {
+            it.copy(
+                exploitChain = chain,
+                postChain = repository.postChain(chain),
+            )
         }
+        viewModelScope.launch(Dispatchers.IO) { refreshTimerRootState() }
     }
 
     fun onOpenKsudLibraryPicker() {
@@ -1376,187 +1375,6 @@ class GhostlockViewModel(
         }
     }
 
-    /* ---- CVE 后端：固件预检 parse flows -------------------------------- */
-
-    /**
-     * 解析固件（预检）— same three source kinds as the 98260 parse. The
-     * vendored 99491/64560 cores hardcode their offsets, so this parse
-     * cannot feed them values; it extracts the firmware's kernel release
-     * and reports whether it matches the build the cores were built for.
-     */
-    fun onParseCveFirmwarePackage() {
-        parseDialogStage = ParseDialogStage.CveSource
-        mutableState.update {
-            it.copy(
-                dialogVisible = true,
-                dialogType = DialogType.LIST,
-                dialogTitleRes = R.string.cve_firmware_parse_title,
-                dialogItems = emptyList(),
-                dialogItemResIds = listOf(
-                    R.string.timerroot_source_local,
-                    R.string.timerroot_source_url,
-                ),
-            )
-        }
-    }
-
-    /** 解析本地镜像 — payload.bin (partitions extracted directly) or a bare
-     * boot.img (attachment loop), mirroring the TimerRoot parse source. */
-    fun onParseCveFirmwareImage() {
-        parseDialogStage = ParseDialogStage.CveImageMode
-        mutableState.update {
-            it.copy(
-                dialogVisible = true,
-                dialogType = DialogType.LIST,
-                dialogTitleRes = R.string.parse_title,
-                dialogItems = emptyList(),
-                dialogItemResIds = listOf(
-                    R.string.parse_option_payload,
-                    R.string.parse_option_boot,
-                ),
-            )
-        }
-    }
-
-    /** The INPUT dialog for a remote full package (完整包链接). */
-    private fun promptCveFirmwareUrl() {
-        cveUrlPending = true
-        mutableState.update {
-            it.copy(
-                dialogVisible = true,
-                dialogType = DialogType.INPUT,
-                dialogTitleRes = R.string.parse_url_title,
-                dialogMessageRes = R.string.parse_url_hint,
-                dialogInput = "",
-                dialogConfirmLabelRes = R.string.parse_start,
-            )
-        }
-    }
-
-    /** Local full package (OTA zip / payload.bin), read in place. */
-    private fun parseCveFirmwarePackage(uri: String) {
-        if (!beginOperation()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                handleCveFirmwareResult(
-                    repository.parseBackendFirmware(TimerRootSymsSource.Package(uri), ::appendLog),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
-                appendLog("result: parse failed")
-                showNotice(R.string.parse_result_title, R.string.parse_failed)
-            } finally {
-                endOperation()
-            }
-        }
-    }
-
-    /** Bare boot.img: cached, then the attachment loop offers
-     * xbl_config / uefi / vendor_boot before the parse runs. */
-    private fun stageCveFirmwareBoot(uri: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val bootPath = readDocumentUseCase.cache(uri, "boot.img")
-                pendingBootPath = bootPath
-                pendingPayloadPath = null
-                pendingUrl = null
-                appendLog("boot.img ready: $bootPath")
-                attachTarget = AttachTarget.CveBackend
-                promptAttach()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
-                appendLog("result: parse failed")
-                showNotice(R.string.parse_result_title, R.string.parse_failed)
-            }
-        }
-    }
-
-    /** Attach-loop START for the CVE firmware boot-image flow. */
-    private fun startCveAttachParse() {
-        parseDialogStage = ParseDialogStage.Mode
-        val boot = pendingBootPath
-        val xbl = pendingXblPath
-        val uefi = pendingUefiPath
-        val vendorBoot = pendingVendorBootPath
-        pendingBootPath = null
-        pendingPayloadPath = null
-        pendingUrl = null
-        pendingXblPath = null
-        pendingUefiPath = null
-        pendingVendorBootPath = null
-        if (boot != null) {
-            runCveFirmwareParse(TimerRootSymsSource.BootImage(boot, xbl, uefi, vendorBoot))
-        }
-    }
-
-    /** Confirm path of the full-package URL dialog. */
-    private fun parseCveFirmwareUrl(value: String) {
-        val url = value.trim()
-        if (url.isEmpty() || !(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))) {
-            appendLog("error: invalid OTA URL: $url")
-            appendLog("result: parse failed")
-            showNotice(R.string.parse_result_title, R.string.parse_failed_url)
-            return
-        }
-        runCveFirmwareParse(TimerRootSymsSource.Url(url))
-    }
-
-    /** Shared parse driver for the CVE firmware pre-check. */
-    private fun runCveFirmwareParse(source: TimerRootSymsSource) {
-        if (!beginOperation()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                handleCveFirmwareResult(repository.parseBackendFirmware(source, ::appendLog))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                appendLog("parse error: ${error.message ?: error.javaClass.simpleName}")
-                appendLog("result: parse failed")
-                showNotice(R.string.parse_result_title, R.string.parse_failed)
-            } finally {
-                endOperation()
-            }
-        }
-    }
-
-    /** Verdict line + notice: does the firmware kernel match the build the
-     * vendored cores hardcode? The offsets themselves are not portable. */
-    private suspend fun handleCveFirmwareResult(result: ParseResult) {
-        when (result) {
-            is ParseResult.Parsed -> {
-                val release = result.releases.firstOrNull().orEmpty()
-                appendLog("firmware kernel: $release")
-                val match = release.isNotEmpty() &&
-                    release == io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE
-                appendLog(
-                    if (match) {
-                        "backend offsets: MATCH (${io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE})"
-                    } else {
-                        "backend offsets: MISMATCH — cores hardcode " +
-                            io.github.masgzy.ghostlock.vivo.data.CveBackendCatalog.PRAGUE_KERNEL_RELEASE
-                    },
-                )
-                appendLog("result: ${if (match) "firmware matches the backend build" else "firmware does not match the backend build"}")
-                showNotice(
-                    R.string.parse_result_title,
-                    if (match) R.string.cve_firmware_match else R.string.cve_firmware_mismatch,
-                )
-            }
-
-            is ParseResult.Failed -> {
-                result.reason?.let { appendLog("parse failed: $it") }
-                appendLog("result: ${parseFailureResult(result.code)}")
-                showNotice(R.string.parse_result_title, parseFailureToast(result.code))
-            }
-
-            else -> {}
-        }
-    }
-
     /** Shares the staged table (98260 配置) as a Download/ file. */
     fun onExportTimerRootSyms() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1608,69 +1426,16 @@ class GhostlockViewModel(
         mutableState.update { it.copy(timerRootAllowAnyKernel = enabled) }
     }
 
-    /* ---- vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560) ---- */
+    /* ---- 后利用链 (post-exploitation chain) selection ---------------- */
 
-    fun onOpenCveConfig() {
-        viewModelScope.launch(Dispatchers.IO) { refreshCveBackendState() }
-        mutableState.update { it.copy(cveConfigVisible = true) }
-    }
-
-    fun onCloseCveConfig() {
-        mutableState.update { it.copy(cveConfigVisible = false) }
-    }
-
-    private suspend fun refreshCveBackendState() {
+    /** Persists the choice for the active exploit chain; unreachable modes
+     * (e.g. PERMISSIVE_ONLY on TimerRoot) land on FULL, the historical
+     * default the run used before the option existed. */
+    fun onPostChainSelected(index: Int) {
         val chain = state.value.exploitChain
-        val backend = if (chain == ExploitChain.WACOM_UAF || chain == ExploitChain.PRAGUE_64560) {
-            runCatching { repository.cveBackendState(chain) }.getOrNull()
-        } else {
-            null
-        }
-        mutableState.update { it.copy(cveBackend = backend) }
-    }
-
-    fun onPickCvePayload() {
-        send(GhostlockEffect.PickDocument(DocumentRequest.CvePayload))
-    }
-
-    /** The .ko payload runs shell-side as a kernel module image; the same
-     * untrusted-file hazard as the t98260 import, so it shares the confirm. */
-    fun onImportCvePayload(uri: String) {
-        pendingBinaryImportUri = uri
-        pendingBinaryImportIsCvePayload = true
-        mutableState.update {
-            it.copy(
-                dialogVisible = true,
-                dialogType = DialogType.CONFIRM,
-                dialogTitleRes = R.string.binary_import_confirm_title,
-                dialogMessageRes = R.string.cve_payload_confirm_message,
-                dialogConfirmLabelRes = R.string.binary_import_confirm_anyway,
-                dialogDangerConfirm = true,
-            )
-        }
-    }
-
-    private fun importCvePayloadAfterConfirm(uri: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.importCvePayload(state.value.exploitChain, uri) }
-                .onSuccess {
-                    appendLog("CVE backend KSU module payload imported")
-                    refreshCveBackendState()
-                    send(GhostlockEffect.Toast(R.string.cve_payload_imported))
-                }
-                .onFailure {
-                    appendLog("CVE backend payload import failed: ${it.message}")
-                    send(GhostlockEffect.Toast(R.string.cve_payload_invalid))
-                }
-        }
-    }
-
-    fun onRemoveCvePayload() {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.removeCvePayload(state.value.exploitChain)
-            appendLog("CVE backend payload removed")
-            refreshCveBackendState()
-        }
+        val mode = chain.postChainOptions.getOrNull(index) ?: PostChain.FULL
+        repository.setPostChain(chain, mode)
+        mutableState.update { it.copy(postChain = repository.postChain(chain)) }
     }
 
     /** Post-escalation convenience: auto-open the root manager when a chain
@@ -1735,11 +1500,6 @@ class GhostlockViewModel(
         when (repository.exploitChain()) {
             ExploitChain.TIMER_ROOT -> {
                 runTimerRoot()
-                return
-            }
-
-            ExploitChain.WACOM_UAF, ExploitChain.PRAGUE_64560 -> {
-                runCveBackend()
                 return
             }
 
@@ -1853,96 +1613,6 @@ class GhostlockViewModel(
                         )
                         onOpenTimerRootConfig()
                     }
-                }
-            } finally {
-                endOperation()
-                send(GhostlockEffect.KeepScreenAwake(false))
-            }
-        }
-    }
-
-    /**
-     * Vendored ChaYeWuu backends (CVE-2026-99491 / CVE-2026-64560): always
-     * Shizuku. The kernel/device whitelist preview lives in CveBackendState
-     * (it decides whether the run button lights up); the authoritative gate
-     * re-runs shell-side right before the core is staged. Both cores
-     * hardcode the prague 6.12.69 build's offsets with no runtime self-heal,
-     * so there is deliberately no override switch anywhere.
-     */
-    private fun runCveBackend() {
-        val backend = state.value.cveBackend
-        val chain = state.value.exploitChain
-        if (backend == null || !backend.binaryAvailable) {
-            send(GhostlockEffect.Toast(R.string.cve_config_missing_binary))
-            onOpenCveConfig()
-            return
-        }
-        if (!backend.kernelWhitelisted) {
-            send(GhostlockEffect.Toast(R.string.cve_gate_kernel_mismatch))
-            onOpenCveConfig()
-            return
-        }
-        val shizukuStatus = kernelSnapshot?.shizukuStatus ?: ShizukuStatus.NOT_RUNNING
-        if (shizukuStatus != ShizukuStatus.READY) {
-            when (shizukuStatus) {
-                ShizukuStatus.NOT_RUNNING -> {
-                    send(GhostlockEffect.Toast(R.string.cve_needs_shizuku))
-                    send(GhostlockEffect.OpenShizuku)
-                }
-                ShizukuStatus.PERMISSION_REQUIRED -> repository.requestShizukuPermission()
-                ShizukuStatus.NOT_REQUIRED, ShizukuStatus.READY -> Unit
-            }
-            return
-        }
-        if (!beginOperation()) return
-        send(GhostlockEffect.KeepScreenAwake(true))
-        appendLog(
-            "==== start " + when (chain) {
-                ExploitChain.WACOM_UAF -> "WacomUAF (CVE-2026-99491 / JANUS-KSU)"
-                ExploitChain.PRAGUE_64560 -> "Prague64560 (CVE-2026-64560 / Prague-KSU)"
-                else -> "CveBackend"
-            } + " ===="
-        )
-        if (backend.payloadImported) {
-            appendLog("KSU module payload staged (${backend.payloadSizeBytes} bytes)")
-        } else {
-            appendLog(
-                "note: no KSU module payload imported — the chain will reach uid 0 " +
-                    "but cannot late-load the manager (see the backend config)",
-            )
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val logTail = StringBuilder()
-                val code = repository.runExploitAsCveBackend(chain) { line ->
-                    logTail.append(line).append('\n')
-                    appendLog(line)
-                }
-                /* Same honest-verdict rule as the TimerRoot chain: the exit
-                 * code alone is not the result. 99491 prints KSU_STATE
-                 * READY / KSU_REBOOT_REQUIRED; 64560 prints STAGE8 / KSU_LOAD
-                 * markers. A refusal (kernel gate) exits 2. */
-                val gateRefused = code == 2 || logTail.contains("refusing to run")
-                val ksuReady = logTail.contains("KSU_STATE READY")
-                val rootGained = logTail.contains("ROOT_CHILD_HOLD_PASS") ||
-                    logTail.contains("提权成功") ||
-                    (code == 0 && logTail.contains("uid=0"))
-                appendLog(
-                    when {
-                        gateRefused -> "result: backend refused this device (kernel/device gate)"
-                        ksuReady -> "result: chain completed, KSU module resident"
-                        rootGained -> "result: root gained; KSU module did not load (exit code=$code)"
-                        code == 0 -> "result: chain ended (exit code=0) without any root marker"
-                        else -> "result: chain failed (exit code=$code)"
-                    }
-                )
-                appendLog("exit code=$code")
-                when {
-                    ksuReady -> maybeLaunchRootManager()
-                    rootGained -> appendLog(
-                        "hint: import the matching manager's .ko in the backend config and reboot " +
-                            "before retrying (a rerun without a reboot reads freed memory)",
-                    )
                 }
             } finally {
                 endOperation()
@@ -2235,10 +1905,6 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootOtaZip -> parseTimerRootPackage(uri)
             DocumentRequest.TimerRootPayload -> parseTimerRootPackage(uri)
             DocumentRequest.TimerRootImage -> stageTimerRootBoot(uri)
-            DocumentRequest.CvePayload -> onImportCvePayload(uri)
-            DocumentRequest.CveFirmwareOtaZip -> parseCveFirmwarePackage(uri)
-            DocumentRequest.CveFirmwarePayload -> parseCveFirmwarePackage(uri)
-            DocumentRequest.CveFirmwareImage -> stageCveFirmwareBoot(uri)
             DocumentRequest.ImportOffsetsHocon, DocumentRequest.ImportOffsetsJson -> Unit
         }
     }
@@ -2259,10 +1925,6 @@ class GhostlockViewModel(
             DocumentRequest.TimerRootOtaZip -> uris.firstOrNull()?.let(::parseTimerRootPackage)
             DocumentRequest.TimerRootPayload -> uris.firstOrNull()?.let(::parseTimerRootPackage)
             DocumentRequest.TimerRootImage -> uris.firstOrNull()?.let(::stageTimerRootBoot)
-            DocumentRequest.CvePayload -> uris.firstOrNull()?.let(::onImportCvePayload)
-            DocumentRequest.CveFirmwareOtaZip -> uris.firstOrNull()?.let(::parseCveFirmwarePackage)
-            DocumentRequest.CveFirmwarePayload -> uris.firstOrNull()?.let(::parseCveFirmwarePackage)
-            DocumentRequest.CveFirmwareImage -> uris.firstOrNull()?.let(::stageCveFirmwareBoot)
         }
     }
 
@@ -2288,25 +1950,10 @@ class GhostlockViewModel(
                 1 -> send(GhostlockEffect.PickDocument(DocumentRequest.TimerRootImage))
             }
 
-            ParseDialogStage.CveSource -> when (index) {
-                0 -> send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwareOtaZip))
-                1 -> promptCveFirmwareUrl()
-            }
-
-            ParseDialogStage.CveImageMode -> when (index) {
-                0 -> {
-                    send(GhostlockEffect.Toast(R.string.parse_pick_payload_hint))
-                    send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwarePayload))
-                }
-
-                1 -> send(GhostlockEffect.PickDocument(DocumentRequest.CveFirmwareImage))
-            }
-
             ParseDialogStage.Attach -> when (pendingAttachOptions.getOrNull(index)) {
                 /* Start, or attach one more image and come straight back here. */
                 AttachOption.START -> when (attachTarget) {
                     AttachTarget.TimerRoot -> startTimerRootAttachParse()
-                    AttachTarget.CveBackend -> startCveAttachParse()
                     else -> startPendingParse()
                 }
 
@@ -2325,18 +1972,12 @@ class GhostlockViewModel(
         val renameTarget = state.value.userProfileRenameTarget
         val timerRootUrl = timerRootUrlPending
         timerRootUrlPending = false
-        val cveFirmwareUrl = cveUrlPending
-        cveUrlPending = false
         val binaryImport = pendingBinaryImportUri
         pendingBinaryImportUri = null
-        val binaryImportIsCve = pendingBinaryImportIsCvePayload
-        pendingBinaryImportIsCvePayload = false
         dismissDialog(clearConfirmation = false)
         when {
-            binaryImport != null && binaryImportIsCve -> importCvePayloadAfterConfirm(binaryImport)
             binaryImport != null -> importTimerRootBinaryAfterConfirm(binaryImport)
             renameTarget != null -> renameUserProfile(renameTarget, value)
-            cveFirmwareUrl -> parseCveFirmwareUrl(value)
             timerRootUrl -> parseTimerRootUrl(value)
             dialogType == DialogType.INPUT -> parseUrl(value)
             dialogType == DialogType.CONFIRM -> toggleShizuku(true)
@@ -2389,6 +2030,7 @@ class GhostlockViewModel(
                 customCpuPair = loaded?.let(::customCpuPairOf),
                 selectedManagerPackage = repository.selectedManagerPackage(),
                 exploitChain = repository.exploitChain(),
+                postChain = repository.postChain(repository.exploitChain()),
             )
         }
         refreshTimerRootState()

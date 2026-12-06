@@ -26,28 +26,21 @@ README「来源与许可证」一节之外，后续新增的第三方仓库引�
 
 ## 2026-12-06
 
-### [ChaYeWuu/prague-CVE-2026-99491](https://github.com/ChaYeWuu/prague-CVE-2026-99491)（JANUS-KSU，Apache-2.0）
+### [yijiacloud/ghostlock-cve-2026-43499-4.19-k40](https://github.com/yijiacloud/ghostlock-cve-2026-43499-4.19-k40)（Apache-2.0）
 
-- 用途：**CVE-2026-99491 后端内核 vendored**（`third_party/wacomuaf`）——wacom HID
-  兄弟设备 `touch_input` UAF 全链（uhid 伪造设备对 → 悬垂指针 → 堆顶替 →
-  固定 8 字节写原语 → cred 覆写 → AVC 补丁 → finit_module 加载 KSU），
-  以应用内第四条漏洞利用链（WacomUAF）运行。上游 NOTICE 原文随目录分发。
-- 源码改动：无（`KSU_MODULE` / `KSU_LABEL` / `KSUD_SRC` 环境变量注入点上游已内置）。
-- 上游衍生链（见其 NOTICE）：NebuSec/CyberMeowfia 与 ChaYeWuu/prague-CVE-2026-98260-OS4.0
-  （均 Apache-2.0）、ChaYeWuu/XRING-CVE-2026-99491（Apache-2.0）。
+- 用途：**4.19 结构差异交叉验证源**——其 RELA 验证的 target.h 独立确认了
+  `4.19.152-perf+` 内置 profile 的关键家族结论（kmalloc 无 memcg 缓存族、
+  pipe bufs 落 kmalloc-1024、cred->security 直写 task_security_struct、
+  struct seccomp 无 filter_count、rt_mutex_waiter 4.19 布局）。其
+  4.19.157-perf 全量偏移（slide 链 + task_struct 13 锚点）已登记为 4.x
+  移植的下一数据源（缺 init_cred，见 TODO）。
+- 许可说明：仅引用事实性偏移数据与结构差异结论，未复制其代码。
 
-### [ChaYeWuu/prague-CVE-2026-64560-OS4.0](https://github.com/ChaYeWuu/prague-CVE-2026-64560-OS4.0)（Prague-KSU，Apache-2.0）
+### 已移除的 vendored 后端（CVE-2026-99491 / CVE-2026-64560）
 
-- 用途：**CVE-2026-64560 后端内核 vendored**（`third_party/prague64560`）——
-  posix-cpu-timers 非 leader `exec()` 竞态 UAF 全链（受控写 → KASLR 泄漏 →
-  伪造 miscdevice 任意读写 → pipe 物理页重定向 → cred 覆写 → finit_module
-  加载 KSU），以应用内第五条漏洞利用链（Prague64560）运行。其 `--preflight`
-  模式（无竞态、无内核写）同时被调试模式用作探测命令。上游 NOTICE 原文随目录分发。
-- 源码改动（vendored patch，已在目录 README 标注）：`KSU_MODULE_PATH` 由宏改为
-  `KSU_MODULE` 环境变量可覆盖的静态指针，使 App 能指向用户导入的 `.ko`；其余
-  与上游一致。
-- 上游衍生链（见其 NOTICE）：NebuSec/CyberMeowfia 官方 PoC（Apache-2.0）。
-- 许可说明：两仓均为 Apache-2.0，含 NOTICE 与归属条款原文一并分发；上游
-  `bin/`、`payload/` 的预编译产物（含 KSU 内核模块）**不**随本仓分发——
-  `.ko` 由用户按所用管理器自行导入。
-
+ChaYeWuu 的 JANUS-KSU（prague-CVE-2026-99491）与 Prague-KSU
+（prague-CVE-2026-64560-OS4.0）曾以 `third_party/wacomuaf` /
+`third_party/prague64560` 并入本仓库。两套内核的偏移写死在单一
+6.12.69 prague 构建上，无法提供通用（跨内核）偏移解析，应用内
+后端切换已随用户决策一并移除（2026-12-06）。感谢上游的
+Apache-2.0 授权与完整披露。

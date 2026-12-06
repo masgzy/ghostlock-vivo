@@ -41,6 +41,7 @@ int main(int argc, char **argv) {
         bool status_record = false;
         const char *prebuilt_path = nullptr;
         const char *dump_dir = nullptr;
+        const char *post_chain_arg = nullptr;
         for (int32_t i = 1; i < argc; i++) {
             if (std::string_view(argv[i]) == "--ghostlock-app-call") {
                 app_call = true;
@@ -54,9 +55,12 @@ int main(int argc, char **argv) {
                 prebuilt_path = argv[++i];
             } else if (std::string_view(argv[i]) == "--dump-kernel-log" && i + 1 < argc) {
                 dump_dir = argv[++i];
+            } else if (std::string_view(argv[i]) == "--post-chain" && i + 1 < argc) {
+                post_chain_arg = argv[++i];
             } else {
                 pr_error("usage: %s [--ghostlock-app-call | --load-prebuilt-profile <bin>]"
-                " [--dump-kernel-log <dir>] [--force-attack] [--enable-status-record] [--no-vr-guard]\n", argv[0]);
+                " [--dump-kernel-log <dir>] [--force-attack] [--enable-status-record] [--no-vr-guard]"
+                " [--post-chain full|script|permissive]\n", argv[0]);
                 return 1;
             }
         }
@@ -90,6 +94,13 @@ int main(int argc, char **argv) {
 
         auto &session = session::g_exploit_session;
         session.vr_guard_disabled = vr_guard_disabled;
+        /* Post-exploitation chain: --post-chain overrides GHOSTLOCK_POST_CHAIN
+         * (the Shizuku UserService passes the env because its argv predates
+         * the flag); RuntimeConfig::init() reads the variable during setup,
+         * so both paths resolve the same way. Anything else keeps Full. */
+        if (post_chain_arg != nullptr) {
+            setenv("GHOSTLOCK_POST_CHAIN", post_chain_arg, 1);
+        }
         /* The component selection comes from the wire; the route field is the
          * fallback when a middleware id was not carried. */
         if (ids.middleware == 0) {

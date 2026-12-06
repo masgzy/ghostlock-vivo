@@ -96,8 +96,10 @@
     <string name="exploit_chain_label">漏洞利用链</string>
     <string name="exploit_chain_ghostlock">Ghostlock（CVE-2026-43499）</string>
     <string name="exploit_chain_timerroot">TimerRoot（CVE-2026-98260）</string>
-    <string name="exploit_chain_wacomuaf">WacomUAF（CVE-2026-99491）</string>
-    <string name="exploit_chain_prague64560">Prague64560（CVE-2026-64560）</string>
+    <string name="post_chain_label">后利用链</string>
+    <string name="post_chain_full">完整（KSU late-load 接管，默认）</string>
+    <string name="post_chain_script">临时 root（ghostlock-post.sh）</string>
+    <string name="post_chain_permissive">仅 permissive（仅 43499）</string>
     <string name="timerroot_config_title">TimerRoot 配置</string>
     <string name="timerroot_config_entry">98260 配置</string>
     <string name="timerroot_config_missing_binary">缺少 t98260 二进制 — 点击配置</string>
@@ -377,9 +379,11 @@
     <string name="binary_import_confirm_anyway">仍然导入</string>
     <!-- vr.ko 绕过开关 -->
     <string name="vr_guard_disable">关闭 vr.ko 绕过</string>
-    <string name="vr_guard_disable_summary">内置 vr.ko 反检测中和（W1c + W2b）。非 vivo/iQOO 设备会自动探测并跳过，一般无需关闭。</string>
+    <string name="vr_guard_disable_summary">中和 vivo 的 vr.ko 反 root 检测（自动探测，非 vivo 设备自动跳过）。仅在此步骤确认异常时关闭。</string>
     <!-- 调试模式 -->
     <string name="debug_mode_title">调试模式</string>
+    <string name="debug_disabled_title">调试模式已暂时禁用</string>
+    <string name="debug_disabled_body">本版本已停用调试探测页（实际用处不大）。漏洞链运行、日志窗口与配置页不受影响。</string>
     <string name="debug_mode_entry_summary">运行内置探测命令，检查当前设备对漏洞链的支持条件</string>
     <string name="debug_mode_unlocked">已开启开发者调试模式</string>
     <string name="debug_mode_locked">调试模式已关闭</string>
@@ -450,39 +454,4 @@
     <string name="debug_probe_synth">tracefs 合成事件（99233 前提）</string>
     <string name="debug_probe_synth_cmd">ls /sys/kernel/tracing/events/synthetic 2>&amp;1 | head -8; echo ---; ls /sys/kernel/tracing 2>&amp;1 | head -4</string>
     <string name="debug_probe_vendored_binary">内置 PoC 二进制</string>
-    <string name="cve_config_title">CVE backend 配置（99491 / 64560）</string>
-    <string name="cve_config_summary_idle">在上方「漏洞利用链」中选择后端后进入</string>
-    <string name="cve_config_missing_binary">缺少 vendored 内核</string>
-    <string name="cve_config_kernel_mismatch">内核与写死的构建不匹配</string>
-    <string name="cve_config_ready">核心就绪，内核匹配</string>
-    <string name="cve_gate_binary">核心</string>
-    <string name="cve_gate_binary_ok">已内置（%1$s）</string>
-    <string name="cve_gate_binary_missing">缺失</string>
-    <string name="cve_gate_kernel">内核</string>
-    <string name="cve_gate_kernel_mismatch">非写死的 6.12.69 构建 — 拒绝运行</string>
-    <string name="cve_gate_device">设备</string>
-    <string name="cve_gate_device_shell">运行时在 shell 侧复核（权威判定）</string>
-    <string name="cve_firmware_parse_title">解析固件（预检）</string>
-    <string name="cve_firmware_package_title">解析全量包（预检）</string>
-    <string name="cve_firmware_package_summary">OTA zip / payload.bin / 远程完整包链接，本地包原地读取</string>
-    <string name="cve_firmware_image_title">解析本地镜像（预检）</string>
-    <string name="cve_firmware_image_summary">payload.bin 直接抽取，或 boot.img（可附 xbl_config / uefi / vendor_boot）</string>
-    <string name="cve_firmware_note">后端核心把偏移写死在编译期，固件解析不能注入偏移；此解析只提取内核版本并判断是否与内置偏移的 6.12.69 构建匹配。vendor_boot 仍会被暂存（vivo/iQOO 的 vr.ko 载体）。</string>
-    <string name="cve_firmware_match">固件内核与后端内置偏移匹配</string>
-    <string name="cve_firmware_mismatch">固件内核与后端内置偏移不匹配（核心仅支持 6.12.69 prague 构建）</string>
-    <string name="cve_payload_label">KSU 模块载荷（.ko）</string>
-    <string name="cve_payload_auto">未导入 .ko：运行时经 ksud late-load 自动加载内核模块（与 43499/98260 同通道，来自 %1$s）</string>
-    <string name="cve_payload_auto_manager">已安装的 KernelSU 系管理器</string>
-    <string name="cve_payload_none">未导入 .ko，且未检测到 KernelSU 系管理器 — 链能到 uid 0 但无法接管管理器</string>
-    <string name="cve_payload_present">已导入（%1$s，覆盖自动解析）</string>
-    <string name="cve_payload_import">导入 KSU 模块镜像</string>
-    <string name="cve_payload_import_summary">选择管理器配套的 kernelsu-*.ko（来自上游项目 payload）</string>
-    <string name="cve_payload_remove">移除载荷</string>
-    <string name="cve_payload_remove_summary">下次运行时同步清理 shell 侧暂存副本</string>
-    <string name="cve_payload_confirm_message">该文件将以 shell（uid 2000）运行，并被利用链作为内核模块加载。只导入来源可信的镜像。</string>
-    <string name="cve_payload_imported">载荷已导入</string>
-    <string name="cve_payload_invalid">载荷被拒绝</string>
-    <string name="cve_needs_shizuku">该后端需要 Shizuku（tracefs kprobe 与 /dev/uhid 均为 shell 域专属）</string>
-    <string name="cve_notes_title">说明</string>
-    <string name="cve_notes_body">两个 vendored 内核（JANUS-KSU 99491 / Prague-KSU 64560，ChaYeWuu，Apache-2.0）把偏移写死在 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k 这一个构建上，上游仅验证过 prague（K90 Max）、yili（K Pad 2，仅 99491）、dada（小米 15）与 blazer（Pixel，仅 64560）。在其他内核上运行会把垃圾地址当内核对象写、直接 panic：shell 侧门禁会在暂存任何东西之前拒绝运行，且刻意不提供绕过开关。未重启就重跑会读到已释放内存——先重启。KSU 模块默认经 ksud late-load 自动加载（与 43499/98260 同通道，无需导入 .ko）；导入 .ko 则覆盖自动路径，按上游原样 finit_module。</string>
 </resources>

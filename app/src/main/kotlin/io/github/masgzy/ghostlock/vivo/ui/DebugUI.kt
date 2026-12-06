@@ -51,7 +51,16 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
  * (98937 perf / 98499 uhid) that future backends depend on. Authorization
  * follows the debug shell toggle: Shizuku (shell, uid 2000) or the app's
  * own user.
+ *
+ * TEMPORARILY DISABLED (用户决策：用处不大). The probe catalog stays in
+ * the ViewModel and the runner stays shell-side; the screen only explains
+ * the state, so the entry can be re-enabled by deleting this early return
+ * plus the debug_disabled_* strings. The on-device crashes of the two
+ * vendored leak probes (98937 / 98499) and the Shizuku-grant display bug are
+ * moot while nothing here can run.
  */
+private const val DEBUG_MODE_DISABLED = true
+
 @Composable
 internal fun DebugScreen(
     state: GhostlockUiState,
@@ -74,6 +83,28 @@ internal fun DebugScreen(
             )
         },
     ) { paddingValues ->
+        if (DEBUG_MODE_DISABLED) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.debug_disabled_title),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.debug_disabled_body),
+                    modifier = Modifier.padding(top = 8.dp),
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()

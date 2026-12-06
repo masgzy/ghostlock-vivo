@@ -6,9 +6,9 @@
 ![License](https://shields.io/github/license/masgzy/ghostlock-vivo)
 ![Release](https://shields.io/github/v/tag/masgzy/ghostlock-vivo?label=release&sort=semver)
 ![API](https://shields.io/badge/Android%2012%2B-arm64%20v8a-green)
-![Kernel](https://shields.io/badge/CVE--2026--43499%20%7C%2098260%20%7C%2099491%20%7C%2064560-4%20backends-blue)
+![Kernel](https://shields.io/badge/CVE--2026--43499%20%7C%2098260-2%20backends-blue)
 
-GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root 并加载 KernelSU 系管理器，新增 **vr.ko 反检测中和**、**vendor_boot vr.ko 偏移探测**与 **TimerRoot（CVE-2026-98260）/ WacomUAF（CVE-2026-99491）/ Prague64560（CVE-2026-64560）三条外部利用链**。
+GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root 并加载 KernelSU 系管理器，含 **vr.ko 反检测中和**、**vendor_boot vr.ko 偏移探测**、**TimerRoot（CVE-2026-98260）外部利用链**与**按链可选的后利用链**（完整 KSU late-load / 临时 root 脚本 / 仅 permissive）。
 
 > [!WARNING]
 > 内核利用工具。仅可在你拥有的设备上使用；操作失败可能导致内核崩溃或数据丢失。重启是唯一的干净回退方式。
@@ -18,12 +18,14 @@ GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root
 
 ## 功能特性
 
-- **四条漏洞利用链**（主界面「漏洞利用链」可选）：
+- **两条漏洞利用链**（主界面「漏洞利用链」可选）：
   - **Ghostlock（CVE-2026-43499）**——原生 PI-futex 竞争管线（W1/W2/W3 → root child → KernelSU late-load）；
-  - **TimerRoot（CVE-2026-98260）**——POSIX CPU timer UAF 链，经 Shizuku 以 shell 域运行 `t98260` 二进制，并完成 ksud 交接（基于 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)，GPL-3.0）；
-  - **WacomUAF（CVE-2026-99491）**——wacom HID 兄弟设备 UAF 链（[JANUS-KSU](https://github.com/ChaYeWuu/prague-CVE-2026-99491)，Apache-2.0，vendored）；可选导入管理器配套 `.ko` 载荷；
-  - **Prague64560（CVE-2026-64560）**——posix-cpu-timers 非 leader exec() 竞态 UAF 链（[Prague-KSU](https://github.com/ChaYeWuu/prague-CVE-2026-64560-OS4.0)，Apache-2.0，vendored）。
-  - 后两条链的偏移写死在 prague `6.12.69` 单一内核构建（验证设备：K90 Max / K Pad 2 / 小米 15 / Pixel blazer）；App 与 shell 侧双重内核/设备白名单，未匹配直接拒绝，不提供绕过开关。详见「CVE 后端配置」。
+  - **TimerRoot（CVE-2026-98260）**——POSIX CPU timer UAF 链，经 Shizuku 以 shell 域运行 `t98260` 二进制，并完成 ksud 交接（基于 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)，GPL-3.0）。
+- **后利用链（拿到内核原语之后的变现路径，按链独立保存，默认 = 应用原有链）**：
+  - **完整**——permissive + cred 替换 + seccomp 清除（43499）+ `ksud late-load`，管理器接管（原有默认）；
+  - **临时 root（脚本）**——同样到达 uid 0，但 root 子进程执行 `/data/local/tmp/ghostlock-post.sh`（未放置时执行默认动作：uid 验证 + iomem 缓存 + 报告），不做 late-load，重启即失效；
+  - **仅 permissive（43499）**——W1 单发写后立即结束，最小化验证写原语。
+- **旧式 BLOCK OTA 全量包解析**：除 payload.bin（A/B 包）外，现支持 recovery `.dat` 布局的旧全量包（`boot.img` 直条目 + `firmware-update/xbl_config.elf` / `uefi_sec.mbn`），HTTP Range 流式提取，无需整包下载。
 - **vr.ko 反 root 检测中和**（vivo 设备）：
   - W1c 全局解除 `__tracepoint_sys_exit` 探针（boot.img 反汇编推导，kallsyms 缺符号时也能定位）；
   - W2b 每任务标签清除，标签偏移从 `vendor_boot.img` 的 `lib/modules/vr.ko` 实时探测（`--vendor-boot`）。
@@ -58,12 +60,20 @@ APK 自带 **配置驱动的 `libtimerroot.so`**（CI 从 `third_party/timerroot
 
 扩展 ic-syms 表格式见[TimerRoot 配置说明](docs/timerroot-config.md)。
 
-### WacomUAF / Prague64560 链（CVE-2026-99491 / CVE-2026-64560）
+### 后利用链（每条漏洞链独立选择）
 
-两条链共用「漏洞利用链」下拉里的 **CVE 后端配置** 页：内核/核心就绪状态、可选的
-KSU 模块载荷（`.ko`）导入。链内核按上游验证设备硬编码白名单（`uname -r` 精确
-匹配 + shell 侧设备代号复核），其它设备一律拒绝执行；未导入 `.ko` 时链仍能到
-uid 0 但管理器无法接管。运行必须经 Shizuku（shell 域）。
+主界面「后利用链」下拉（默认 = 应用原有链，按链单独保存）：
+
+- **完整**——原链：permissive + cred 替换 + seccomp 清除（43499）+ `ksud late-load`，
+  已安装的 KernelSU 系管理器接管；
+- **临时 root（脚本）**——root 子进程执行 `/data/local/tmp/ghostlock-post.sh`
+  （存在时；没有则执行默认动作：uid 验证 + iomem 缓存 + 报告），不 late-load，
+  重启失效；
+- **仅 permissive（仅 43499）**——W1 一发写后立即结束（`getenforce` 变
+  `Permissive`），验证写原语的最小路径。
+
+> 曾经内置的 WacomUAF（CVE-2026-99491）/ Prague64560（CVE-2026-64560）vendored
+> 后端因偏移写死单一内核构建、无法通用化，已按用户决策移除。
 
 ### 配置文件说明
 
@@ -152,8 +162,8 @@ CI（GitHub Actions）在每次 push / PR 时构建 APK、三平台提取器并�
 - [JoinChang/ghostlock-oneplus](https://github.com/JoinChang/ghostlock-oneplus)
 - [x-spy/CVE-2026-43499-popsicle](https://github.com/x-spy/CVE-2026-43499-popsicle)
 - [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)（GPL-3.0，酷安 @散花神木）——CVE-2026-98260 利用与 ic-syms 契约
-- [woshigenm/CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937)（MIT）——perf 内核调用栈权限绕过（KASLR 泄漏原语），vendored 于 `third_party/cve98937` 供调试模式探测
-- [woshigenm/CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499)（MIT）——wacom ToolSerial 越界读（KASLR slide + uhid 堆基址泄漏原语），vendored 于 `third_party/cve98499` 供调试模式探测
+- [woshigenm/CVE-2026-98937](https://github.com/woshigenm/CVE-2026-98937)（MIT）——perf 内核调用栈权限绕过（KASLR 泄漏原语），vendored 于 `third_party/cve98937`（调试模式当前已禁用，代码保留）
+- [woshigenm/CVE-2026-98499](https://github.com/woshigenm/CVE-2026-98499)（MIT）——wacom ToolSerial 越界读（KASLR slide + uhid 堆基址泄漏原语），vendored 于 `third_party/cve98499`（调试模式当前已禁用，代码保留）
 - 致谢 [woshigenm](https://github.com/woshigenm)——上述两个泄漏原语的原始分析与 PoC 作者
 - [xxTurborocketxx/TimerRoot](https://github.com/xxTurborrocketxx/TimerRoot)——TimerRoot 前端交互参考
 - [hmascs](https://github.com/hmascs)——vivo vr.ko 中和研究（PR #257 vendor_boot 探测）与 [KSuRoot](https://github.com/hmascs/KSuRoot)

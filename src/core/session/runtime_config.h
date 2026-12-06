@@ -7,6 +7,15 @@
 #include <string>
 
 namespace ghostlock::config {
+    /* Post-exploitation chain selection (后利用链), mirror of the Kotlin
+     * PostChain enum. The wire values cross the process boundary twice:
+     * Kotlin passes "full"/"script"/"permissive" via --post-chain or
+     * GHOSTLOCK_POST_CHAIN, and the stages consult this mode. */
+    enum class PostChainMode : int32_t {
+        Full = 0,           /* historical chain: W1..W3 + ksud late-load handoff */
+        Script = 1,         /* temporary root: run ghostlock-post.sh, no late-load */
+        PermissiveOnly = 2  /* stop after W1 (chain validation, one write) */
+    };
     /* One runtime snapshot captured once from the environment. Paths own their
  * storage; callers convert to c_str() only at syscall/exec boundaries so no
  * temporary string pointer can outlive the snapshot. */
@@ -29,6 +38,19 @@ namespace ghostlock::config {
         }
         /* Kernel-log dump directory from --dump-kernel-log; empty disables the dump. */
         std::string debug_dir;
+        /* Post-exploitation mode (--post-chain > GHOSTLOCK_POST_CHAIN > Full). */
+        PostChainMode post_chain = PostChainMode::Full;
+
+        [[nodiscard]] bool post_chain_script() const noexcept {
+            return post_chain == PostChainMode::Script;
+        }
+
+        [[nodiscard]] bool post_chain_permissive_only() const noexcept {
+            return post_chain == PostChainMode::PermissiveOnly;
+        }
+
+        /* Parse one wire value; unknown strings keep the default (Full). */
+        static PostChainMode parse_post_chain(const char *value) noexcept;
 
         RuntimeConfig() noexcept = default;
 

@@ -81,6 +81,14 @@ interface GhostlockRepository {
 
     fun setExploitChain(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain)
 
+    /** Post-exploitation chain persisted per exploit chain; FULL default. */
+    fun postChain(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain): io.github.masgzy.ghostlock.vivo.domain.model.PostChain
+
+    fun setPostChain(
+        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
+        mode: io.github.masgzy.ghostlock.vivo.domain.model.PostChain,
+    )
+
     /** Explicit libksud.so choice inside the selected manager APK; null = auto. */
     fun ksudLibraryChoice(): String?
 
@@ -109,21 +117,6 @@ interface GhostlockRepository {
      * uefi / vendor_boot are extracted from packages directly.
      */
     suspend fun parseTimerRootSyms(
-        input: TimerRootSymsSource,
-        onLog: (String) -> Unit = {},
-    ): io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
-
-    /**
-     * 固件预检 for the vendored CVE backends (99491/64560): extracts the
-     * kernel release string from the same input universe as
-     * [parseTimerRootSyms] — a remote full-package link, a local OTA zip /
-     * payload.bin document, or a cached boot image with optional attached
-     * sidecar images — without touching the live 98260 table. The vendored
-     * cores hardcode their offsets, so this cannot feed them parsed values;
-     * it answers one question before the user commits to a firmware:
-     * does that image's kernel match the build the cores were built for?
-     */
-    suspend fun parseBackendFirmware(
         input: TimerRootSymsSource,
         onLog: (String) -> Unit = {},
     ): io.github.masgzy.ghostlock.vivo.domain.model.ParseResult
@@ -169,28 +162,6 @@ interface GhostlockRepository {
     /** Runs the TimerRoot (CVE-2026-98260) chain through Shizuku. */
     suspend fun runExploitAsTimerRoot(onLog: (String) -> Unit): Int
 
-    /**
-     * Vendored ChaYeWuu backend state (WACOM_UAF / PRAGUE_64560): packaged
-     * core presence, the app-side kernel/device gate preview and the
-     * imported KSU module payload. The authoritative gate re-runs
-     * shell-side on every run.
-     */
-    suspend fun cveBackendState(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain): io.github.masgzy.ghostlock.vivo.domain.model.CveBackendState
-
-    /** Imports a user-provided KSU module payload (.ko, SAF uri). */
-    suspend fun importCvePayload(
-        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
-        uri: String,
-    ): String?
-
-    /** Removes the imported payload; the next run clears the shell side too. */
-    suspend fun removeCvePayload(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain)
-
-    /** Runs one vendored ChaYeWuu backend chain through Shizuku. */
-    suspend fun runExploitAsCveBackend(
-        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
-        onLog: (String) -> Unit,
-    ): Int
 
     /**
      * Absolute path of an already staged image (a `cacheDocument` target), or

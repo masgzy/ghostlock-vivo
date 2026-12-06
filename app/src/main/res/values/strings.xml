@@ -96,8 +96,10 @@
     <string name="exploit_chain_label">Exploit chain</string>
     <string name="exploit_chain_ghostlock">Ghostlock (CVE-2026-43499)</string>
     <string name="exploit_chain_timerroot">TimerRoot (CVE-2026-98260)</string>
-    <string name="exploit_chain_wacomuaf">WacomUAF (CVE-2026-99491)</string>
-    <string name="exploit_chain_prague64560">Prague64560 (CVE-2026-64560)</string>
+    <string name="post_chain_label">Post-exploitation chain</string>
+    <string name="post_chain_full">Full (KSU late-load, default)</string>
+    <string name="post_chain_script">Temp root (ghostlock-post.sh)</string>
+    <string name="post_chain_permissive">Permissive only (43499)</string>
     <string name="timerroot_config_title">TimerRoot configuration</string>
     <string name="timerroot_config_entry">98260 configuration</string>
     <string name="timerroot_config_missing_binary">t98260 binary missing — tap to configure</string>
@@ -377,9 +379,11 @@
     <string name="binary_import_confirm_anyway">Import anyway</string>
     <!-- vr.ko bypass switch -->
     <string name="vr_guard_disable">Disable vr.ko bypass</string>
-    <string name="vr_guard_disable_summary">Built-in vr.ko anti-root neutralization (W1c + W2b). Non-vivo/iQOO devices probe and skip it automatically; disabling is rarely needed.</string>
+    <string name="vr_guard_disable_summary">Neutralizes vivo vr.ko anti-root detection (auto-probed; skipped on non-vivo devices). Disable only if this step misbehaves.</string>
     <!-- Debug mode -->
     <string name="debug_mode_title">Debug mode</string>
+    <string name="debug_disabled_title">Debug mode is temporarily disabled</string>
+    <string name="debug_disabled_body">The probe screen is disabled in this build (little practical use). The chain runs, the log window and the profile/98260 config screens are unaffected.</string>
     <string name="debug_mode_entry_summary">Run the built-in probe commands and check this device\'s exploit-chain prerequisites</string>
     <string name="debug_mode_unlocked">Developer debug mode enabled</string>
     <string name="debug_mode_locked">Debug mode disabled</string>
@@ -450,39 +454,4 @@
     <string name="debug_probe_synth">tracefs synthetic events (99233 prerequisites)</string>
     <string name="debug_probe_synth_cmd">ls /sys/kernel/tracing/events/synthetic 2>&amp;1 | head -8; echo ---; ls /sys/kernel/tracing 2>&amp;1 | head -4</string>
     <string name="debug_probe_vendored_binary">vendored PoC binary</string>
-    <string name="cve_config_title">CVE backend config (99491 / 64560)</string>
-    <string name="cve_config_summary_idle">Select the backend in the exploit chain list above</string>
-    <string name="cve_config_missing_binary">Vendored core missing</string>
-    <string name="cve_config_kernel_mismatch">Kernel does not match the hardcoded build</string>
-    <string name="cve_config_ready">Core bundled, kernel matches</string>
-    <string name="cve_gate_binary">Core</string>
-    <string name="cve_gate_binary_ok">bundled (%1$s)</string>
-    <string name="cve_gate_binary_missing">missing</string>
-    <string name="cve_gate_kernel">Kernel</string>
-    <string name="cve_gate_kernel_mismatch">not the hardcoded 6.12.69 build — refused</string>
-    <string name="cve_gate_device">Device</string>
-    <string name="cve_gate_device_shell">verified shell-side at run time (authoritative)</string>
-    <string name="cve_firmware_parse_title">Parse firmware (pre-check)</string>
-    <string name="cve_firmware_package_title">Parse full package (pre-check)</string>
-    <string name="cve_firmware_package_summary">OTA zip / payload.bin / remote full-package link; local packages are read in place</string>
-    <string name="cve_firmware_image_title">Parse local images (pre-check)</string>
-    <string name="cve_firmware_image_summary">payload.bin extracted directly, or boot.img (optionally attach xbl_config / uefi / vendor_boot)</string>
-    <string name="cve_firmware_note">The backend cores hardcode their offsets at compile time, so a firmware parse cannot inject offsets; it only extracts the kernel release and reports whether it matches the 6.12.69 build the cores were built for. vendor_boot is still staged (the vivo/iQOO vr.ko carrier).</string>
-    <string name="cve_firmware_match">The firmware kernel matches the backend build</string>
-    <string name="cve_firmware_mismatch">The firmware kernel does not match the backend build (the cores only support the 6.12.69 prague build)</string>
-    <string name="cve_payload_label">KSU module payload (.ko)</string>
-    <string name="cve_payload_auto">No .ko imported: the kernel module loads automatically via ksud late-load at run time (same channel as 43499/98260, from %1$s)</string>
-    <string name="cve_payload_auto_manager">the installed KernelSU-family manager</string>
-    <string name="cve_payload_none">No .ko imported and no KernelSU-family manager detected — the chain reaches uid 0 but cannot load the manager</string>
-    <string name="cve_payload_present">imported (%1$s, overrides the auto resolution)</string>
-    <string name="cve_payload_import">Import KSU module image</string>
-    <string name="cve_payload_import_summary">Pick the manager\'s matching kernelsu-*.ko (from the upstream project\'s payload)</string>
-    <string name="cve_payload_remove">Remove payload</string>
-    <string name="cve_payload_remove_summary">The next run clears the staged shell-side copy</string>
-    <string name="cve_payload_confirm_message">This file runs as shell (uid 2000) and is loaded as a kernel module by the exploit. Only import an image from a source you trust.</string>
-    <string name="cve_payload_imported">Payload imported</string>
-    <string name="cve_payload_invalid">Payload rejected</string>
-    <string name="cve_needs_shizuku">This backend needs Shizuku (tracefs kprobe + /dev/uhid are shell-domain only)</string>
-    <string name="cve_notes_title">Notes</string>
-    <string name="cve_notes_body">Both vendored cores (JANUS-KSU 99491 / Prague-KSU 64560, Apache-2.0 by ChaYeWuu) hardcode the offsets of the 6.12.69-android16-6-g586bfab1b9c5-abogki536749445-4k build and were verified upstream only on prague (K90 Max), yili (K Pad 2, 99491 only), dada (Xiaomi 15) and blazer (Pixel, 64560 only). Running on any other kernel writes garbage and panics: the shell-side gate refuses before anything is staged and there is no override switch. A rerun without a reboot reads freed memory — reboot first. The KSU module loads automatically via ksud late-load by default (same channel as 43499/98260, no .ko import needed); importing a .ko overrides the auto path and follows the upstream finit_module flow.</string>
 </resources>

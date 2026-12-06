@@ -6,6 +6,36 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-06 (第八轮：移除 99491/64560 后端 + 后利用链选择 + BLOCK OTA + 调试模式禁用)
+
+- **移除 CVE-2026-99491 / CVE-2026-64560 vendored 后端**（用户决策：偏移写死单一
+  6.12.69 prague 构建，无法提供通用的偏移解析）：`third_party/wacomuaf`、
+  `third_party/prague64560`、`libwacomuaf.so`/`libprague64560.so` 打包任务、
+  AIDL `runCveBackend`/`pushCvePayload`/`clearCvePayload`、CVE 后端配置页与全部
+  UI/ViewModel/Repository 路径整体删除；`ExploitChain` 收敛为 GHOSTLOCK /
+  TIMER_ROOT。致谢与移除说明见 ACKNOWLEDGEMENTS.md。
+- **后利用链（post-exploitation chain）选择**——主界面「漏洞利用链」下新增
+  「后利用链」下拉，**默认 = 应用原有链**，每条漏洞链独立持久化：
+  - **完整**：原有链（permissive + cred 替换 + seccomp 清除（43499）+ ksud
+    late-load 交接）；
+  - **临时 root（脚本）**：到达 uid 0 后执行 `/data/local/tmp/ghostlock-post.sh`
+    （未放置则默认动作：uid 验证 + iomem 缓存 + 报告），不做 late-load，重启
+    失效。43499 走 native `--post-chain script`（GHOSTLOCK_POST_CHAIN 环境变量），
+    98260 走 PAYLOAD_CMD 注入 `ghostlock-post-wrap.sh`；
+  - **仅 permissive（仅 43499）**：W1 一发写后立即完成（最小写原语验证，
+    Genksome ghost-hoock 路线的思路）。
+- **旧式 BLOCK OTA 全量包解析**：`OtaPayloadExtractor` 现按 ZIP 中央目录区分包
+  型——无 `payload.bin` 条目而存在 `boot.img` 直条目的 recovery `.dat` 布局
+  （ota-type=BLOCK，如 PD2244 A 型包）走新 `extractBlockPackage`：
+  `boot.img`（Deflate 流式解压）+ `firmware-update/xbl_config.elf` +
+  `firmware-update/uefi_sec.mbn`，与 A/B 包同一套 HTTP Range / 本地原地读取
+  通道；旧包无 vendor_boot（vr.ko 运行时探测兜底）。
+- **调试模式暂时禁用**（用户决策：用处不大）：入口保留（关于页 5 连击），
+  屏内显示禁用说明；探测目录、Shizuku 授权开关与两个 vendored 泄漏探测
+  （98937/98499）的构建保留，随时可恢复。真机上的 98937/98499 段错误与
+  Shizuku 授权显示问题随禁用不再影响用户。
+- **vr.ko 绕过开关文案精简**（用户反馈文案过长）。
+
 ### 2026-12-06 (第七轮：后端链 ksud late-load 自动 KSU 模块 + 固件预检 + 调试修复)
 
 - **CVE 后端（99491/64560）KSU 模块自动化 — libksud.so 同通道**：
