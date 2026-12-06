@@ -23,9 +23,12 @@ GhostLock 的 vivo 适配 fork：在支持的 Android 内核上获取临时 root
   - **TimerRoot（CVE-2026-98260）**——POSIX CPU timer UAF 链，经 Shizuku 以 shell 域运行 `t98260` 二进制，并完成 ksud 交接（基于 [kzktor/ic-timer-lpe](https://github.com/kzktor/ic-timer-lpe)，GPL-3.0）。
 - **后利用链（拿到内核原语之后的变现路径，按链独立保存，默认 = 应用原有链）**：
   - **完整**——permissive + cred 替换 + seccomp 清除（43499）+ `ksud late-load`，管理器接管（原有默认）；
-  - **临时 root（脚本）**——同样到达 uid 0，但 root 子进程执行 `/data/local/tmp/ghostlock-post.sh`（未放置时执行默认动作：uid 验证 + iomem 缓存 + 报告），不做 late-load，重启即失效；
   - **仅 permissive（43499）**——W1 单发写后立即结束，最小化验证写原语。
-- **旧式 BLOCK OTA 全量包解析**：除 payload.bin（A/B 包）外，现支持 recovery `.dat` 布局的旧全量包（`boot.img` 直条目 + `firmware-update/xbl_config.elf` / `uefi_sec.mbn`），HTTP Range 流式提取，无需整包下载。
+  （曾有的第三个选项已按用户决策移除，历史保存的该选项自动回落到「完整」。）
+- **利用路径选择（每条漏洞链独立，默认 = 原有路径）**：
+  - **fake-cred（原路径）**——98260 植入全能力伪造 cred 并改写 `task->cred` 指针；43499 换 `init_cred` 指针（应用原有链）；
+  - **pipe-physrw（仅 98260）**——t98260 `physrw` 模式：tracefs 已泄漏的 pipe_buffer 地址 + 两次任意字写入把进程自己的管道变成物理内存读写窗口，子进程的**真实 cred 原地改写**（不伪造对象、不换指针、不动引用计数）；
+- **旧式 BLOCK OTA 全量包解析**：除 payload.bin（A/B 包）外，现支持 recovery `.dat` 布局的旧全量包（`boot.img` 直条目 + `firmware-update/xbl_config.elf` / `uefi_sec.mbn`），HTTP Range 流式提取，无需整包下载（已对 PD2244 四系 7.77 GB 真实全量包全链路实测）。
 - **vr.ko 反 root 检测中和**（vivo 设备）：
   - W1c 全局解除 `__tracepoint_sys_exit` 探针（boot.img 反汇编推导，kallsyms 缺符号时也能定位）；
   - W2b 每任务标签清除，标签偏移从 `vendor_boot.img` 的 `lib/modules/vr.ko` 实时探测（`--vendor-boot`）。
@@ -66,11 +69,11 @@ APK 自带 **配置驱动的 `libtimerroot.so`**（CI 从 `third_party/timerroot
 
 - **完整**——原链：permissive + cred 替换 + seccomp 清除（43499）+ `ksud late-load`，
   已安装的 KernelSU 系管理器接管；
-- **临时 root（脚本）**——root 子进程执行 `/data/local/tmp/ghostlock-post.sh`
-  （存在时；没有则执行默认动作：uid 验证 + iomem 缓存 + 报告），不 late-load，
-  重启失效；
 - **仅 permissive（仅 43499）**——W1 一发写后立即结束（`getenforce` 变
   `Permissive`），验证写原语的最小路径。
+
+> 曾有的第三个后利用链模式已按用户决策移除（功能收敛）；历史保存的该选项
+> 自动回落到「完整」。
 
 > 曾经内置的 WacomUAF（CVE-2026-99491）/ Prague64560（CVE-2026-64560）vendored
 > 后端因偏移写死单一内核构建、无法通用化，已按用户决策移除。

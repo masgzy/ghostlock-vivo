@@ -89,6 +89,15 @@ interface GhostlockRepository {
         mode: io.github.masgzy.ghostlock.vivo.domain.model.PostChain,
     )
 
+    /** Utilization path (fake-cred / pipe-physrw) persisted per exploit
+     * chain; FAKE_CRED default — the historical output form. */
+    fun exploitPath(chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain): io.github.masgzy.ghostlock.vivo.domain.model.ExploitPath
+
+    fun setExploitPath(
+        chain: io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain,
+        path: io.github.masgzy.ghostlock.vivo.domain.model.ExploitPath,
+    )
+
     /** Explicit libksud.so choice inside the selected manager APK; null = auto. */
     fun ksudLibraryChoice(): String?
 

@@ -9,11 +9,11 @@
 namespace ghostlock::config {
     /* Post-exploitation chain selection (后利用链), mirror of the Kotlin
      * PostChain enum. The wire values cross the process boundary twice:
-     * Kotlin passes "full"/"script"/"permissive" via --post-chain or
-     * GHOSTLOCK_POST_CHAIN, and the stages consult this mode. */
+     * Kotlin passes "full"/"permissive" via --post-chain or
+     * GHOSTLOCK_POST_CHAIN, and the stages consult this mode. A removed
+     * "script" value parses as Full (user decision, scope reduction). */
     enum class PostChainMode : int32_t {
         Full = 0,           /* historical chain: W1..W3 + ksud late-load handoff */
-        Script = 1,         /* temporary root: run ghostlock-post.sh, no late-load */
         PermissiveOnly = 2  /* stop after W1 (chain validation, one write) */
     };
     /* One runtime snapshot captured once from the environment. Paths own their
@@ -40,10 +40,6 @@ namespace ghostlock::config {
         std::string debug_dir;
         /* Post-exploitation mode (--post-chain > GHOSTLOCK_POST_CHAIN > Full). */
         PostChainMode post_chain = PostChainMode::Full;
-
-        [[nodiscard]] bool post_chain_script() const noexcept {
-            return post_chain == PostChainMode::Script;
-        }
 
         [[nodiscard]] bool post_chain_permissive_only() const noexcept {
             return post_chain == PostChainMode::PermissiveOnly;

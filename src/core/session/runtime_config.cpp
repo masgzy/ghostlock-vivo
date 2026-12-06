@@ -119,7 +119,8 @@ ghostlock::config::PostChainMode ghostlock::config::RuntimeConfig::parse_post_ch
     const char *value) noexcept {
     if (!value) return PostChainMode::Full;
     const std::string_view view(value);
-    if (view == "script") return PostChainMode::Script;
+    /* "script" is gone (user decision, scope reduction); a stale value keeps
+     * the historical Full chain. */
     if (view == "permissive") return PostChainMode::PermissiveOnly;
     return PostChainMode::Full;
 }
@@ -129,6 +130,5 @@ void ghostlock::config::RuntimeConfig::log() const {
     pr_info("cpu pair: main=%d consumer=%d\n", main_cpu, consumer_cpu);
     pr_info("runtime home=%s script=%s\n", home_dir.c_str(),
             root_script_path.c_str());
-    pr_info("post-chain: %s\n", post_chain_script() ? "script"
-                      : post_chain_permissive_only() ? "permissive" : "full");
+    pr_info("post-chain: %s\n", post_chain_permissive_only() ? "permissive" : "full");
 }

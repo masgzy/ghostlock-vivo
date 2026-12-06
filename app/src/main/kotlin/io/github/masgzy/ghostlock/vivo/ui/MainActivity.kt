@@ -197,6 +197,7 @@ private fun GhostlockRoute(
             override fun onManagerSelected(pkg: String?) = viewModel.onManagerSelected(pkg)
             override fun onExploitChainSelected(index: Int) = viewModel.onExploitChainSelected(index)
             override fun onPostChainSelected(index: Int) = viewModel.onPostChainSelected(index)
+            override fun onExploitPathSelected(index: Int) = viewModel.onExploitPathSelected(index)
             override fun onOpenKsudLibraryPicker() = viewModel.onOpenKsudLibraryPicker()
             override fun onCloseKsudLibraryPicker() = viewModel.onCloseKsudLibraryPicker()
             override fun onKsudLibrarySelected(entry: String?) = viewModel.onKsudLibrarySelected(entry)

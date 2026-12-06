@@ -11,8 +11,10 @@ interface IGhostlockUserService {
     void runExploitAsManager(int primaryCpu, int consumerCpu, boolean safeMode, boolean forceAttack, in byte[] profileBlob, @nullable String debugDir, @nullable String managerPackage, String postChain, IGhostlockCallback callback, IGhostlockStatusCallback statusCallback) = 3;
     /* managerPackage: the app's chosen root manager, so the shell-side auto
      * resolution starts from the same package the user picked instead of the
-     * built-in order. */
-    void runTimerRoot(@nullable String managerApk, @nullable String ksudEntry, @nullable String managerPackage, @nullable String symsTable, boolean safeMode, boolean allowAnyKernel, String postChain, IGhostlockCallback callback) = 4;
+     * built-in order.  exploitPath: utilization-path wire value
+     * ("fake-cred" | "pipe-physrw"; see ExploitPath.wireName) — which t98260
+     * endgame mode the run uses (argv "ksu" vs "physrw"). */
+    void runTimerRoot(@nullable String managerApk, @nullable String ksudEntry, @nullable String managerPackage, @nullable String symsTable, boolean safeMode, boolean allowAnyKernel, String postChain, String exploitPath, IGhostlockCallback callback) = 4;
     void pushTimerRootBinary(in byte[] chunk, int offset, int total) = 5;
     /* Drops the shell-side copy of an imported t98260 (t98260-user plus the
      * staged t98260 of the last run). Called when the app-side import is

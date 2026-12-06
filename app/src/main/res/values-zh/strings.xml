@@ -96,9 +96,11 @@
     <string name="exploit_chain_label">漏洞利用链</string>
     <string name="exploit_chain_ghostlock">Ghostlock（CVE-2026-43499）</string>
     <string name="exploit_chain_timerroot">TimerRoot（CVE-2026-98260）</string>
+    <string name="exploit_path_label">利用路径</string>
+    <string name="exploit_path_fake_cred">fake-cred（原有路径）</string>
+    <string name="exploit_path_pipe_physrw">pipe-physrw（管道物理读写窗口）</string>
     <string name="post_chain_label">后利用链</string>
     <string name="post_chain_full">完整（KSU late-load 接管，默认）</string>
-    <string name="post_chain_script">临时 root（ghostlock-post.sh）</string>
     <string name="post_chain_permissive">仅 permissive（仅 43499）</string>
     <string name="timerroot_config_title">TimerRoot 配置</string>
     <string name="timerroot_config_entry">98260 配置</string>

@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
             } else {
                 pr_error("usage: %s [--ghostlock-app-call | --load-prebuilt-profile <bin>]"
                 " [--dump-kernel-log <dir>] [--force-attack] [--enable-status-record] [--no-vr-guard]"
-                " [--post-chain full|script|permissive]\n", argv[0]);
+                " [--post-chain full|permissive]\n", argv[0]);
                 return 1;
             }
         }

@@ -20,6 +20,8 @@ import io.github.masgzy.ghostlock.vivo.domain.model.ProfileFieldNode
 import io.github.masgzy.ghostlock.vivo.domain.model.ShizukuStatus
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootGeometry
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootSymsSource
+import io.github.masgzy.ghostlock.vivo.domain.model.ExploitPath
+import io.github.masgzy.ghostlock.vivo.domain.model.exploitPathOptions
 import io.github.masgzy.ghostlock.vivo.domain.model.postChainOptions
 import io.github.masgzy.ghostlock.vivo.domain.repository.GhostlockRepository
 import io.github.masgzy.ghostlock.vivo.domain.repository.ProfileConfigController
@@ -1118,6 +1120,7 @@ class GhostlockViewModel(
             it.copy(
                 exploitChain = chain,
                 postChain = repository.postChain(chain),
+                exploitPath = repository.exploitPath(chain),
             )
         }
         viewModelScope.launch(Dispatchers.IO) { refreshTimerRootState() }
@@ -1436,6 +1439,19 @@ class GhostlockViewModel(
         val mode = chain.postChainOptions.getOrNull(index) ?: PostChain.FULL
         repository.setPostChain(chain, mode)
         mutableState.update { it.copy(postChain = repository.postChain(chain)) }
+    }
+
+    /* ---- 利用路径 (utilization path: fake-cred / pipe-physrw) ---------- */
+
+    /** Persists the path for the active exploit chain; TIMER_ROOT offers
+     * pipe-physrw, GHOSTLOCK is fake-cred only (its write primitive has no
+     * address oracle for its own pipe objects), so an unreachable pick lands
+     * on FAKE_CRED. */
+    fun onExploitPathSelected(index: Int) {
+        val chain = state.value.exploitChain
+        val path = chain.exploitPathOptions.getOrNull(index) ?: ExploitPath.FAKE_CRED
+        repository.setExploitPath(chain, path)
+        mutableState.update { it.copy(exploitPath = repository.exploitPath(chain)) }
     }
 
     /** Post-escalation convenience: auto-open the root manager when a chain
@@ -2031,6 +2047,7 @@ class GhostlockViewModel(
                 selectedManagerPackage = repository.selectedManagerPackage(),
                 exploitChain = repository.exploitChain(),
                 postChain = repository.postChain(repository.exploitChain()),
+                exploitPath = repository.exploitPath(repository.exploitChain()),
             )
         }
         refreshTimerRootState()

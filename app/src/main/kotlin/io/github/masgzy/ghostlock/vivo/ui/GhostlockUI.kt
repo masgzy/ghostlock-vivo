@@ -65,8 +65,10 @@ import io.github.masgzy.ghostlock.vivo.data.ManagerScanner
 import io.github.masgzy.ghostlock.vivo.domain.model.CpuPair
 import io.github.masgzy.ghostlock.vivo.domain.model.ExecutionFieldValue
 import io.github.masgzy.ghostlock.vivo.domain.model.ExploitChain
+import io.github.masgzy.ghostlock.vivo.domain.model.ExploitPath
 import io.github.masgzy.ghostlock.vivo.domain.model.KsudLibraryEntry
 import io.github.masgzy.ghostlock.vivo.domain.model.PostChain
+import io.github.masgzy.ghostlock.vivo.domain.model.exploitPathOptions
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootArchivedTable
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootBinarySource
 import io.github.masgzy.ghostlock.vivo.domain.model.ProfileFieldNode
@@ -205,6 +207,9 @@ data class GhostlockUiState(
     val exploitChain: ExploitChain = ExploitChain.GHOSTLOCK,
     /** Selected post-exploitation chain, persisted per exploit chain. */
     val postChain: PostChain = PostChain.FULL,
+    /** Selected utilization path (fake-cred / pipe-physrw), persisted per
+     * exploit chain; TIMER_ROOT offers both, GHOSTLOCK is fake-cred only. */
+    val exploitPath: ExploitPath = ExploitPath.FAKE_CRED,
     /** lib/arm64-v8a entries of the selected manager APK. */
     val ksudEntries: List<KsudLibraryEntry> = emptyList(),
     val ksudPickerVisible: Boolean = false,
@@ -296,6 +301,8 @@ interface GhostlockActions {
     fun onExploitChainSelected(index: Int)
     /** 后利用链选择（每链独立持久化，默认 FULL）。 */
     fun onPostChainSelected(index: Int)
+
+    fun onExploitPathSelected(index: Int)
     fun onOpenKsudLibraryPicker()
     fun onCloseKsudLibraryPicker()
     fun onKsudLibrarySelected(entry: String?)
@@ -1171,7 +1178,8 @@ private fun ControlPanel(
                 onSelectedIndexChange = actions::onExploitChainSelected,
             )
             /* 后利用链: 拿到内核原语后的变现路径, 每条漏洞链单独保存。
-             * 默认 = 应用原有链(完整 KSU late-load 接管)。 */
+             * 完整（默认）= 原有链（KSU late-load 接管）;
+             * 仅 permissive = W1 一发写后立即完成（链验证，仅 43499）。 */
             val postOptions = state.exploitChain.postChainOptions
             OverlaySpinnerPreference(
                 title = stringResource(R.string.post_chain_label),
@@ -1181,7 +1189,6 @@ private fun ControlPanel(
                         title = stringResource(
                             when (mode) {
                                 PostChain.FULL -> R.string.post_chain_full
-                                PostChain.SCRIPT -> R.string.post_chain_script
                                 PostChain.PERMISSIVE_ONLY -> R.string.post_chain_permissive
                             },
                         ),
@@ -1190,6 +1197,29 @@ private fun ControlPanel(
                 selectedIndex = postOptions.indexOf(state.postChain).takeIf { it >= 0 } ?: 0,
                 onSelectedIndexChange = actions::onPostChainSelected,
             )
+            /* 利用路径 (utilization path): 内核写原语变现成 uid 0 的形式,
+             * 仅 TimerRoot 提供两种 (fake-cred 原路径 / pipe-physrw 管道
+             * 物理读写窗口 + 原地改 cred)。Ghostlock 只有原路径——它的
+             * 写原语没有自己的 pipe 对象地址预言 (只写无读), 窗口无从瞄准。 */
+            if (state.exploitChain == ExploitChain.TIMER_ROOT) {
+                val pathOptions = state.exploitChain.exploitPathOptions
+                OverlaySpinnerPreference(
+                    title = stringResource(R.string.exploit_path_label),
+                    items = pathOptions.map { path ->
+                        DropdownItem(
+                            icon = null,
+                            title = stringResource(
+                                when (path) {
+                                    ExploitPath.FAKE_CRED -> R.string.exploit_path_fake_cred
+                                    ExploitPath.PIPE_PHYSRW -> R.string.exploit_path_pipe_physrw
+                                },
+                            ),
+                        )
+                    },
+                    selectedIndex = pathOptions.indexOf(state.exploitPath).takeIf { it >= 0 } ?: 0,
+                    onSelectedIndexChange = actions::onExploitPathSelected,
+                )
+            }
             /* TimerRoot 配置: always reachable from the main page so the
              * table can be parsed/imported before switching the chain. The
              * summary reflects the staging state. */

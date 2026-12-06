@@ -19,38 +19,37 @@ enum class ExploitChain { GHOSTLOCK, TIMER_ROOT }
  * - FULL — the historical default: permissive + cred swap + (43499:
  *   seccomp clear) + the ksud/apd late-load handoff, so an installed
  *   KernelSU-family manager takes over.
- * - SCRIPT — temporary root: everything up to uid 0 the same way, then the
- *   rooted child runs /data/local/tmp/ghostlock-post.sh when the user
- *   staged one (a fresh default action otherwise) and no late-load runs.
  * - PERMISSIVE_ONLY — 43499 only, one write: flip SELinux permissive and
  *   stop (chain validation / the minimum possible footprint).
+ *
+ * A legacy "script" mode was removed on purpose (user decision, scope
+ * reduction); a legacy stored "script" value silently maps back to FULL
+ * (postChainFromWire).
  */
-enum class PostChain { FULL, SCRIPT, PERMISSIVE_ONLY }
+enum class PostChain { FULL, PERMISSIVE_ONLY }
 
 /** Post-exploitation options one exploit chain exposes, in UI order. */
 val ExploitChain.postChainOptions: List<PostChain>
     get() = when (this) {
         ExploitChain.GHOSTLOCK -> listOf(
             PostChain.FULL,
-            PostChain.SCRIPT,
             PostChain.PERMISSIVE_ONLY,
         )
 
-        ExploitChain.TIMER_ROOT -> listOf(PostChain.FULL, PostChain.SCRIPT)
+        ExploitChain.TIMER_ROOT -> listOf(PostChain.FULL)
     }
 
 /** Wire value shared by the shell side and the native runtime config. */
 val PostChain.wireName: String
     get() = when (this) {
         PostChain.FULL -> "full"
-        PostChain.SCRIPT -> "script"
         PostChain.PERMISSIVE_ONLY -> "permissive"
     }
 
 fun postChainFromWire(value: String?): PostChain? = when (value) {
     "full" -> PostChain.FULL
-    "script" -> PostChain.SCRIPT
     "permissive" -> PostChain.PERMISSIVE_ONLY
+    /* Removed script mode: a stored "script" preference migrates to FULL. */
     else -> null
 }
 
@@ -62,6 +61,44 @@ data class KsudLibraryEntry(
     val detectedKsud: Boolean,
 ) {
     val fileName: String get() = zipPath.substringAfterLast('/')
+}
+
+/**
+ * Utilization path (利用路径, distinct from the post-exploitation chain):
+ * how the kernel write primitive is monetized into uid 0 — the primitive's
+ * OUTPUT form, chosen per exploit chain.
+ *
+ * - FAKE_CRED — the historical path: 98260 plants a full-capability forged
+ *   cred object and points task->cred at it; 43499 swaps the victim's cred
+ *   pointer to init_cred.
+ * - PIPE_PHYSRW — a pipe_buffer re-point window: two one-shot kernel word
+ *   writes turn the exploit process's own pipe into a physical read/write
+ *   window, and the victim's REAL cred is patched in place (uid zeros +
+ *   full caps). No forged object, no pointer swap, no refcount juggling.
+ *   TIMER_ROOT only: 43499's write primitive has no address oracle for its
+ *   own pipe objects (write-only, no tracefs), so the window cannot be
+ *   aimed there yet.
+ */
+enum class ExploitPath { FAKE_CRED, PIPE_PHYSRW }
+
+/** Utilization paths one exploit chain exposes, in UI order. */
+val ExploitChain.exploitPathOptions: List<ExploitPath>
+    get() = when (this) {
+        ExploitChain.GHOSTLOCK -> listOf(ExploitPath.FAKE_CRED)
+        ExploitChain.TIMER_ROOT -> listOf(ExploitPath.FAKE_CRED, ExploitPath.PIPE_PHYSRW)
+    }
+
+/** Wire value shared by the AIDL boundary and the t98260 mode argument. */
+val ExploitPath.wireName: String
+    get() = when (this) {
+        ExploitPath.FAKE_CRED -> "fake-cred"
+        ExploitPath.PIPE_PHYSRW -> "pipe-physrw"
+    }
+
+fun exploitPathFromWire(value: String?): ExploitPath? = when (value) {
+    "fake-cred" -> ExploitPath.FAKE_CRED
+    "pipe-physrw" -> ExploitPath.PIPE_PHYSRW
+    else -> null
 }
 
 /** One archived ic-syms table in filesDir/timerroot_tables (98260 加载配置). */

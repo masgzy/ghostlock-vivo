@@ -18,6 +18,9 @@ import io.github.masgzy.ghostlock.vivo.domain.model.KsudLibraryEntry
 import io.github.masgzy.ghostlock.vivo.domain.model.PostChain
 import io.github.masgzy.ghostlock.vivo.domain.model.postChainFromWire
 import io.github.masgzy.ghostlock.vivo.domain.model.postChainOptions
+import io.github.masgzy.ghostlock.vivo.domain.model.ExploitPath
+import io.github.masgzy.ghostlock.vivo.domain.model.exploitPathFromWire
+import io.github.masgzy.ghostlock.vivo.domain.model.exploitPathOptions
 import io.github.masgzy.ghostlock.vivo.domain.model.wireName
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootArchivedTable
 import io.github.masgzy.ghostlock.vivo.domain.model.TimerRootBinarySource
@@ -111,6 +114,7 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         const val RunStateFileName = ".ghostlock_run_state.json"
         const val PREF_EXPLOIT_CHAIN = "exploit_chain"
         const val PREF_POST_CHAIN_PREFIX = "post_chain_"
+        private const val PREF_EXPLOIT_PATH_PREFIX = "exploit_path_"
         const val PREF_KSUD_ENTRY = "ksud_library_entry"
         const val PrefTimerRootAllowAnyKernel = "timerroot_allow_any_kernel"
         const val PrefLaunchManagerOnSuccess = "launch_manager_on_success"
@@ -398,6 +402,23 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
         val effective = if (mode in chain.postChainOptions) mode else PostChain.FULL
         preferences.edit {
             putString(PREF_POST_CHAIN_PREFIX + chain.name, effective.wireName)
+        }
+    }
+
+    /** Per-chain utilization path; an unknown or unreachable stored value
+     * falls back to FAKE_CRED (the historical output form every chain
+     * supports). */
+    override fun exploitPath(chain: ExploitChain): ExploitPath {
+        val stored = preferences.getString(PREF_EXPLOIT_PATH_PREFIX + chain.name, null)
+        return exploitPathFromWire(stored)
+            ?.takeIf { it in chain.exploitPathOptions }
+            ?: ExploitPath.FAKE_CRED
+    }
+
+    override fun setExploitPath(chain: ExploitChain, path: ExploitPath) {
+        val effective = if (path in chain.exploitPathOptions) path else ExploitPath.FAKE_CRED
+        preferences.edit {
+            putString(PREF_EXPLOIT_PATH_PREFIX + chain.name, effective.wireName)
         }
     }
 
@@ -825,6 +846,7 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             safeMode = safeModeEnabled,
             allowAnyKernel = timerRootAllowAnyKernel(),
             postChain = postChain(ExploitChain.TIMER_ROOT).wireName,
+            exploitPath = exploitPath(ExploitChain.TIMER_ROOT).wireName,
             onLog = onLog,
         )
     }

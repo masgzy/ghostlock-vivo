@@ -6,6 +6,47 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-06 (第九轮：后利用链精简 + 移除执行脚本通道 + pipe-physrw 利用路径 + 四系 BLOCK 包实测)
+
+- **后利用链精简为 完整 / 仅 permissive**（用户决策，功能收敛）：旧的第三种
+  选项整体移除；历史保存的旧偏好静默迁移回 完整（`postChainFromWire`）；
+  native 侧 `--post-chain` 只认 `full|permissive`，两侧 handoff 生成器
+  删除。PAYLOAD_CMD / 根脚本（ksud late-load 交接脚本）是应用自生成并
+  每次运行重写的文件，保持不变。
+- **新增「利用路径」（utilization path）选择器**（区别于后利用链——用户澄清：
+  fake-cred / pipe-physrw 指的是**内核写原语变现成 uid 0 的形式**，permissive/
+  管理器接管才是后利用链）：主界面「漏洞利用链」下新增「利用路径」下拉，按链
+  独立持久化，**默认 = 原有路径（fake-cred）**：
+  - **fake-cred（原路径）**：98260 = 植入全能力伪造 cred 并改写 task->cred
+    指针；43499 = victim child 换 init_cred 指针（均与应用原有链一致）；
+  - **pipe-physrw（仅 98260）**：t98260 新 `physrw` 模式。进程开一条管道并写入
+    4095 魔术字节，泄漏阶段已经在跑的 tracefs 直接给出 pipe_buffer 数组 VA
+    （本 pid 的 `kmem_cache_alloc(bytes_req=0x280)` 记录）、填充页 pfn
+    （order-0 `mm_page_alloc`）与线性映射基址（既有校准投票）；新增 plant
+    mode 3（rb_erase 写任意 8 字节值到任意地址）两次字写入把 `pipe_buffer[0]
+    .page` 重指向任意 struct page（vmemmap=0xfffffffc00000000，全部目标镜像
+    39 位 VA 链接基址推导），管道读=读物理页、合并写（PIPE_BUF_FLAG_CAN_MERGE）
+    =写物理页。窗口先对魔术页回读校验、再读子进程**真实 cred** 并逐字核对 uid
+    块，最后才原地改写（uid..securebits 清零 + 全套 caps）——不伪造对象、不换
+    指针、不动 user_ns/ucounts/group_info/security 引用，子进程可正常退出；
+    收尾恢复原页指针使引用计数平衡。缓冲区永不读空（len==0 会 release 并
+    put_page 目标页），跨页读写分块。AIDL `runTimerRoot` 增加 `exploitPath`
+  参数（t98260 argv `ksu`/`physrw`）。**43499 暂只有原路径**：其写原语只写
+  无读且无 tracefs，管道对象没有地址预言，窗口无从瞄准（模型层已注明，待后续
+  研究项）。
+- **四系（PD2244，OriginOS 4）BLOCK 全量包实测**：对用户提供的确切 OTA 链接
+  （7.77 GB，`ota-type=BLOCK`，`extra/for_upgrade_os40.sh`）做全链路验证——
+  ZIP64 中央目录（228 条目）→ ZIP64 extra 局部偏移 → local header → Deflate
+  流式解压：`boot.img` 100,663,296 字节精确解出，与 `extractBlockPackage`
+  的提取路径逐字节等价（识别条件 `boot.img` 直条目 + `firmware-update/
+  xbl_config.elf`/`uefi_sec.mbn` 全部在位，本包即第八轮适配所参照的 A 型
+  布局）。附带发现：**PD2244 四系内核 = 4.19.152-perf+**，与内置 PD2118C
+  profile 同版本号但不同树（init_cred 形状扫描在 +0x2db2eb8，PD2118C 为
+  +0x2db2f38，Δ0x80）；该构建的 **kallsyms 整表被剥离**（token table 不存在，
+  不同于 PD2118C 的 109714 符号），但 **IKCONFIG 完整保留**（VA_BITS=39、
+  MEMCG、SLUB、RANDOMIZE_BASE）——四系包可用作 4.19 profile 交叉数据源，
+  建 PD2244 表需走 kallsyms-less 手工推导流程（TODO 已登记）。
+
 ### 2026-12-06 (第八轮：移除 99491/64560 后端 + 后利用链选择 + BLOCK OTA + 调试模式禁用)
 
 - **移除 CVE-2026-99491 / CVE-2026-64560 vendored 后端**（用户决策：偏移写死单一
@@ -15,13 +56,10 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
   UI/ViewModel/Repository 路径整体删除；`ExploitChain` 收敛为 GHOSTLOCK /
   TIMER_ROOT。致谢与移除说明见 ACKNOWLEDGEMENTS.md。
 - **后利用链（post-exploitation chain）选择**——主界面「漏洞利用链」下新增
-  「后利用链」下拉，**默认 = 应用原有链**，每条漏洞链独立持久化：
+  「后利用链」下拉，**默认 = 应用原有链**，每条漏洞链独立持久化
+  （该轮曾引入的第三个选项已在第九轮移除，此处不再展开）：
   - **完整**：原有链（permissive + cred 替换 + seccomp 清除（43499）+ ksud
     late-load 交接）；
-  - **临时 root（脚本）**：到达 uid 0 后执行 `/data/local/tmp/ghostlock-post.sh`
-    （未放置则默认动作：uid 验证 + iomem 缓存 + 报告），不做 late-load，重启
-    失效。43499 走 native `--post-chain script`（GHOSTLOCK_POST_CHAIN 环境变量），
-    98260 走 PAYLOAD_CMD 注入 `ghostlock-post-wrap.sh`；
   - **仅 permissive（仅 43499）**：W1 一发写后立即完成（最小写原语验证，
     Genksome ghost-hoock 路线的思路）。
 - **旧式 BLOCK OTA 全量包解析**：`OtaPayloadExtractor` 现按 ZIP 中央目录区分包

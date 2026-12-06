@@ -4,12 +4,24 @@
 
 ## 高优先
 
-- [ ] **后利用链（post-exploitation chain）真机回归**：43499 三模式（完整 =
-  现有链；临时 root = `/data/local/tmp/ghostlock-post.sh` 执行与默认动作、无
-  late-load；仅 permissive = W1 后立即完成、getenforce=Permissive）与 98260 两
-  模式（完整 = fake cred + late-load；临时 root = PAYLOAD_CMD 走
-  ghostlock-post-wrap.sh）。重点：script 模式的 handoff 日志回传（ksu-load.log）
-  与「重启失效」说明；permissive 模式不 spawn victim child。
+- [ ] **后利用链真机回归**：43499 两模式（完整 = 现有链；仅 permissive = W1
+  后立即完成）与 98260 完整模式（fake cred + late-load）。script 模式已按用户
+  决策移除（见 README）。
+- [ ] **利用路径（fake-cred / pipe-physrw）真机回归**：98260 的 pipe-physrw
+  模式（t98260 physrw）：重点观察 `physrw: pipe_buffer=…`/`fill page
+  identified`（窗口校验链）、`cred … validated (uid block = 20000 x8)`（改写
+  前逐字核对）、poke 'P' 后 `child uid=0`；失败路径应为明确报错并 park（半写
+  cred 不可盲目重试）。非默认 ring size（≠16×40=0x280）与 mm_page_alloc 记录
+  字段序（本目标实测 pfn 在前）在其他 6.x 构建上的差异需重验。
+- [ ] **43499 pipe-physrw 研究项**：其写原语只写无读、无 tracefs 管道——
+  需先解决管道对象地址预言（候选：kernelsnitch 预测页复用做 pipe_buffer 数组
+  宿主 + 喷洒探测归属；或 perf 泄漏 task 后找 fdtable 的间接锚）才有条件实现
+  「利用路径」在 43499 的第二个选项。
+- [ ] **PD2244（四系，OriginOS 4 / Android 14，内核 4.19.152-perf+）profile**
+  ：实测数据源已就绪（用户提供 OTA 链接，boot.img 已验）：init_cred 形状扫描
+  +0x2db2eb8（PD2118C +0x2db2f38）；kallsyms 整表剥离（token table 缺失），
+  IKCONFIG 在（VA39/MEMCG/SLUB）——建表需走 kallsyms-less 手工推导（RELA/形状
+  扫描 + 逐指令反汇编锚点），参照 4.19.152-perf+（PD2118C）的推导记录。
 - [ ] **BLOCK OTA（旧式 .dat 全量包）解析真机验证**：远程 A 型包（无 payload.bin、
   boot.img 直条目 + firmware-update/xbl_config.elf + uefi_sec.mbn）走
   extractBlockPackage：确认 Deflate 流式解压正确、无 vendor_boot 提示、

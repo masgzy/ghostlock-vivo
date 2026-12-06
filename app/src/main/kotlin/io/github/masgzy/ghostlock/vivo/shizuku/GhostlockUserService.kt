@@ -419,6 +419,7 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
         safeMode: Boolean,
         allowAnyKernel: Boolean,
         postChain: String,
+        exploitPath: String,
         callback: IGhostlockCallback,
     ) {
         Thread({
@@ -451,23 +452,13 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     callback.onLog("<t> ic-syms table staged (${symsTable.length} bytes)")
                 }
 
-                /* 后利用链: "script" runs the rooted child through the
-                 * user's /data/local/tmp/ghostlock-post.sh (a fresh default
-                 * action when absent) and never late-loads; anything else is
-                 * the historical full handoff (ksud late-load + manager). */
-                val postIsScript = postChain.trim() == "script"
-                val handoff = File(work, if (postIsScript) "ghostlock-post-wrap.sh" else "ghostlock-ksu.sh")
+                /* 后利用链选项只剩完整/仅 permissive；script 模式已按用户决策
+                 * 移除（功能收敛）。 */
+                val handoff = File(work, "ghostlock-ksu.sh")
                 handoff.writeText(
-                    if (postIsScript) {
-                        postScriptHandoff(work.absolutePath)
-                    } else {
-                        ksuHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch)
-                    },
+                    ksuHandoffScript(work.absolutePath, safeMode, managerPkg, daemonIsApatch),
                 )
                 handoff.setExecutable(true, false)
-                if (postIsScript) {
-                    callback.onLog("<t> post-chain: script mode (no late-load; /data/local/tmp/ghostlock-post.sh honoured)")
-                }
 
                 /* Preflight: a vendored core answers `t98260 info` with an
                  * [info] banner before anything touches the kernel. An
@@ -520,9 +511,16 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                         )
                     }
                 }
-                callback.onLog("<t> launching t98260 (ksu mode)")
+                /* 利用路径 (utilization path): "physrw" swaps the fake-cred
+                 * plant for a pipe physical-read/write window (in-place cred
+                 * patch); everything else stays the ksu endgame. An unknown
+                 * value keeps the historical fake-cred path. The post-chain
+                 * stays the ksu handoff either way (only full is reachable
+                 * for 98260 since the script mode removal). */
+                val t98260Mode = if (exploitPath.trim() == "pipe-physrw") "physrw" else "ksu"
+                callback.onLog("<t> launching t98260 ($t98260Mode mode; post-chain=$postChain)")
                 val process = ProcessBuilder(
-                    listOf(exploit.absolutePath, "ksu"),
+                    listOf(exploit.absolutePath, t98260Mode),
                 )
                     .directory(work)
                     .redirectErrorStream(true)
@@ -810,42 +808,6 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                     )
                 }
             }
-    }
-
-    /**
-     * 后利用链 "script" 模式的 handoff：root 子进程不 late-load 任何管理器，
-     * 只执行用户放在 /data/local/tmp/ghostlock-post.sh 的脚本（没有就跑默认
-     * 动作：验证 uid=0、缓存 /proc/iomem、报告后结束）。整条链随重启失效。
-     */
-    private fun postScriptHandoff(homeDir: String): String {
-        return buildString {
-            append("#!/system/bin/sh\n")
-            append("HOME_DIR='").append(homeDir).append("'\n")
-            append("LOG=\"\$HOME_DIR/ksu-load.log\"\n")
-            append("POST=/data/local/tmp/ghostlock-post.sh\n")
-            append("echo \"[*] post-chain=script uid=\$(id -u)\" >>\"\$LOG\"\n")
-            append("chmod 644 \"\$LOG\" 2>/dev/null\n")
-            append("if [ -f \"\$POST\" ]; then\n")
-            append("  chmod 755 \"\$POST\" 2>/dev/null\n")
-            append("  echo \"[*] running \$POST\" >>\"\$LOG\"\n")
-            append("  sh \"\$POST\" >>\"\$LOG\" 2>&1\n")
-            append("  echo \"[*] \$POST exit=\$?\" >>\"\$LOG\"\n")
-            append("else\n")
-            append("  echo '[*] no ghostlock-post.sh; running the default temp-root action' >>\"\$LOG\"\n")
-            append("  echo \"[*] uname=\$(uname -r) selinux=\$(getenforce 2>/dev/null)\" >>\"\$LOG\"\n")
-            append("  echo \"[*] seccomp=\$(grep '^Seccomp:' /proc/self/status 2>/dev/null)\" >>\"\$LOG\"\n")
-            append("  echo \"# \$(uname -r)\" >\"\$HOME_DIR/.ghostlock_iomem.new\"\n")
-            append("  if cat /proc/iomem >>\"\$HOME_DIR/.ghostlock_iomem.new\" 2>/dev/null && \\\n")
-            append("     grep -q 'System RAM' \"\$HOME_DIR/.ghostlock_iomem.new\"; then\n")
-            append("    mv \"\$HOME_DIR/.ghostlock_iomem.new\" \"\$HOME_DIR/.ghostlock_iomem\"\n")
-            append("    echo '[+] iomem cached for the next GhostLock run' >>\"\$LOG\"\n")
-            append("  else\n")
-            append("    rm -f \"\$HOME_DIR/.ghostlock_iomem.new\"\n")
-            append("  fi\n")
-            append("  echo '[+] temporary root verified; reboot to drop it' >>\"\$LOG\"\n")
-            append("fi\n")
-            append("echo '[*] script-mode handoff done (volatile root; no late-load)' >>\"\$LOG\"\n")
-        }
     }
 
     /**

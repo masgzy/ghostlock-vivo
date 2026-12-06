@@ -39,6 +39,36 @@ image's BTF (`--format ic-syms`), so parsing a full OTA / boot.img in the
 app produces a complete table. The format is documented in
 `docs/timerroot-config.md` at the repository root.
 
+## Utilization paths (`ksu` vs `physrw`)
+
+`t98260 ksu` and `t98260 physrw` share every stage up to the credential
+switch (discovery, slide, SELinux permissive, vr de-tag) and the same
+PAYLOAD_CMD handoff; only the form of the credential switch differs:
+
+- `ksu` (default, the historical path): a full-capability forged cred is
+  planted on the reclaimed timer node and `task->cred` is pointed at it.
+  The forged refcounted sub-objects (user_ns / ucounts / group_info) come
+  from kallsyms, the anchor table or the profile fallbacks.
+- `physrw` (pipe-physrw window): the exploit process opens a pipe, stages
+  4095 magic bytes into it, and the trace (already running for the leak)
+  yields the pipe_buffer array VA (the `kcalloc(bytes_req 0x280)` record
+  for this pid), the fill page pfn (its order-0 alloc) and — with
+  `g_base` from the calibration vote — a VA->PA translation. Two
+  rb_erase word writes (mode 3: an arbitrary 8-byte value at an
+  arbitrary address) re-point `pipe_buffer[0].page` at any struct page
+  (vmemmap 0xfffffffc00000000: every targeted image links at the 39-bit
+  base) and reset `{offset,len}`, so pipe reads copy the target page out
+  and merged pipe writes (PIPE_BUF_FLAG_CAN_MERGE) append into it. The
+  window is validated against the staged magic page before use, the
+  child's real cred is read and every uid word verified against the
+  shell uid, and only then is the cred patched in place (zeros over
+  uid..securebits + full caps). No forged object, no `task->cred` pointer
+  swap, no refcounted sub-objects: the real cred keeps its user_ns /
+  ucounts / group_info / security pointers, so the child can exit
+  normally. The buffer is never fully drained (release would put_page
+  the re-pointed page), and the fill page pointer is restored before the
+  pipe closes so the refcount stays balanced.
+
 ## Build
 
 ```sh
