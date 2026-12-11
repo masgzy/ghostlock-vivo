@@ -6,6 +6,51 @@ vivo/iQOO 适配 fork of [YuKongA/ghostlock-app](https://github.com/YuKongA/ghos
 
 ## Unreleased
 
+### 2026-12-11 (第十二轮：physrw 端局 enable 三路径 + 事件 id 过滤 + armed 早失败门 + IC_KSU_PKG 交接链)
+
+- **端局 kmem:kmalloc enable 重做**（真机 PD2352C 2026-12-11 日志：enable 写失败，而同一进程同
+  uid 的全部 tracing-root 写入均成功——buffer_size_kb 扩容回读 16387、tracing_on、trace 全通）：
+  kmem:kmalloc 由单条 enable-file 写改为三路径——逐事件 enable 文件、
+  /sys/kernel/tracing/set_event（与 buffer_size_kb 同权限域，写 "kmem:kmalloc" 只追加该事件
+  不动其它）、rss_stat enable_event 触发器；写后回读 enable 文件核验（1=verified），失败时逐
+  路径报告写返回码与 errno，不再只报裸 "enable failed"。kmalloc_node 在 GKI 6.1 kmem.h 不存在
+  （实测上游头：仅有 kmalloc/kfree/kmem_cache_alloc/free 等），保持静默忽略。
+- **事件 id 过滤（防预武装毒化）**：set_event 的 enable 生命周期是整个 tracing instance，
+  进程退出后依然生效——ksu 交接（root 侧 set_event）跑过一次后 kmem:kmalloc 对本 boot 余下
+  时间保持开启，而 shell 域在 events/ 树不可写的构建上连 disable 都会被拒。后果是发现阶段
+  （按字节形状扫 kmem_cache_alloc 记录）会混入布局逐字节相同的 kmem:kmalloc 记录：普通
+  kmalloc(req 0xb8, alloc 0xc0) 与合并 cred_jar 记录无法区分，直方图会采纳噪声对当 cred
+  签名（宿主测试 8 复现：真实对计数被抬到 3，kmalloc-only 的 0x90/0x98 反而成了唯一
+  count==2）。修复：启动时读 kmem 事件 id 文件（`[ids] kmem event ids:` 一行，
+  不可读时保持历史无过滤行为），全部 kmem_cache_alloc 扫描器（站点检测 / timer 记录 /
+  cred 记录 / 子进程尺寸直方图）按 id 过滤；端局 physrw_scan_exact 反向只认
+  kmalloc/kmalloc_node 记录（常开 kmem_cache_alloc 事件在窗口内同样有记录，0x280 尺寸的
+  cache 分配会假冒 pipe_buffer 数组——宿主测试 9）。
+- **physrw_window_armed 早失败门**：enable 后回读状态分类——1=已武装（写入生效或本来就开，
+  如 ksu 交接预武装）、0=存在但关着（该 uid 写被拒且无预武装）、-1=不可用（双向都不可及）；
+  0/-1 直接早失败并给出行动指引（先跑一次 ksu 假 cred 链，其 root 交接会把事件预武装给同 boot
+  的 pipe-physrw），不再布置一个永远不会有数组记录的窗口然后扫出 0 条。
+- **enable_events 启动自检**：清掉上次运行死在端局窗口内遗留的 enable，随后一行
+  `[ids] event states: kmem_cache_alloc=%d mm_page_alloc=%d kmalloc=%d`（1/0/-1 =
+  开/关/不可读）——kmalloc=1 即"root 交接预武装过"，0 则说明该构建常开集本就开、触发器
+  写入是 no-op，单行即可判读。
+- **IC_KSU_PKG 交接链补全**：App 已通过 IC_KSU_PKG 传入选中的管理器包名（SukiSU Nova 是
+  com.sukisu.nova），但引擎内置的兜底 stage 脚本仍硬编码 me.weishu.kernelsu 找 ksud——
+  非官方管理器上兜底路径永远 "ksud missing"。脚本改 `PKG=${IC_KSU_PKG:-me.weishu.kernelsu}`，
+  两处 execve 的 envp 白名单显式携带 IC_KSU_PKG（execve 整体替换环境，不携带就丢）。
+- **park_exit 显式 ring_restore()**：_exit 跳过 atexit，端局失败每次都会把 16 MB/CPU 的
+  trace ring 留在内核（成对运行的第二轮回报 orig=16387 即此）。
+- **交接脚本驻留判决**：ksud late-load 返回且守护起来后模块行仍晚 ~100ms 才出现（SukiSU
+  Nova 异步加载），原先的立即 grep 在完全成功的运行里也报 "not resident"，与同一日志里引擎
+  自己的 verified gate 互相矛盾；改为轮询 ≤5 s 再判决，引擎侧 60 s 硬门不变。
+- **管理器闪退自动取证**：拉起 6 s 后经 Shizuku shell 域探测进程存活 + 抓取 logcat crash
+  缓冲尾部（无特权 app 读不了 logcat，shell 域可以），用户下一次回传的日志自带崩溃栈——当前
+  「拉起即闪退」没有栈只能盲猜，SukiSU Nova 同源设备（vivo S60, molanp）的已知症候是
+  seccomp 拦截 driver install syscall，需要栈来确认。
+- **测试**：cred_discovery_test 扩展三组断言——预武装 kmalloc 记录不毒化发现（7）、id 不可读
+  时退化为历史行为且演示毒化模式本身（8）、physrw_scan_exact 只认 kmalloc/kmalloc_node 记录
+  （9）。geo_test 不变仍通过；NDK r30 构建 -Wall -Wextra 零告警。
+
 ### 2026-12-07 (CI 优化：4 核并行 + 发版去 macOS 排队依赖 + Node 24)
 
 - **4 核利用**：native core 构建 `make -C src ghostlock` → `-j$(nproc)`（约 30 个翻译单元，

@@ -11,8 +11,13 @@
   模式（t98260 physrw）：重点观察 `physrw: pipe_buffer=…`/`fill page
   identified`（窗口校验链）、`cred … validated (uid block = 20000 x8)`（改写
   前逐字核对）、poke 'P' 后 `child uid=0`；失败路径应为明确报错并 park（半写
-  cred 不可盲目重试）。非默认 ring size（≠16×40=0x280）与 mm_page_alloc 记录
-  字段序（本目标实测 pfn 在前）在其他 6.x 构建上的差异需重验。
+  cred 不可盲目重试）。12-11 轮新增观察点：`[ids] kmem event ids:`（id 文件
+  可读性与数值）、`[ids] event states:`（kmalloc=1 即 ksu 交接预武装过）、端局
+  armed 判决（`[-] physrw: kmem:kmalloc stays off/unusable` 早失败并指路 fake-cred
+  先行；enable 成功路径看 set_event 兜底是否在 PD2352C 生效）；ksu 交接跑过后
+  同 boot 的 physrw 二连跑验证 id 过滤防毒化。非默认 ring size（≠16×40=0x280）
+  与 mm_page_alloc 记录字段序（本目标实测 pfn 在前）在其他 6.x 构建上的差异需
+  重验。
 - [ ] **43499 pipe-physrw 研究项**：其写原语只写无读、无 tracefs 管道——
   需先解决管道对象地址预言（候选：kernelsnitch 预测页复用做 pipe_buffer 数组
   宿主 + 喷洒探测归属；或 perf 泄漏 task 后找 fdtable 的间接锚）才有条件实现
@@ -45,7 +50,9 @@
   后 leaf-zero 恢复副作用修复），不能产出本引擎锚点。
 - [ ] **98260 真机回归**（Shizuku 链全流程）：内置 6.1.145 表 + 用户导入表两条路径都跑一遍，确认
   `[+] fake chain complete` 判定、APatch/FolkPatch 管理器交接（`stageKsud` 新路径）与
-  Shizuku 未就绪置灰按钮的表现。11-28 第二轮真机（16.2.17.0）已确认：泄漏窗口
+  Shizuku 未就绪置灰按钮的表现。12-11 轮补：非官方管理器（SukiSU Nova 等）上引擎兜底
+  stage 脚本的 ksud 发现走 IC_KSU_PKG（日志 `[ksu] flow=ghostlock-init` +
+  `ksud=…`），观察交接日志首行包名是否随管理器走。11-28 第二轮真机（16.2.17.0）已确认：泄漏窗口
   修复生效（hello 到达、exec 分配入窗），直方图给出根因——表 `off.cred_req=0xb0`（BTF
   sizeof）而运行时 cred 是 `0xb8/0xc0 x2`（cred_jar SLAB 合并后报合并 cache 的
   object_size）；已加运行时签名自愈（唯一 count==2 cred 对自动采用 + 原地重扫）。下一轮
