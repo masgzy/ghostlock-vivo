@@ -915,9 +915,18 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
             append("fi\n")
             append("pgrep -f ksud >/dev/null 2>&1 && echo \"[+] ksud daemon running\" >>\"\$LOG\" || \\\n")
             append("  echo '[!] ksud daemon not running' >>\"\$LOG\"\n")
+            /* The module line shows up ~100 ms AFTER late-load returns and the
+             * daemon is up (the load itself is asynchronous on SukiSU Nova):
+             * a single immediate grep reported 'not resident' on every
+             * otherwise-successful run, contradicting the engine's own
+             * verified gate later in the same log.  Poll for up to 5 s before
+             * publishing a verdict; the engine's 60 s gate still catches a
+             * real load failure. */
+            append("MI=0\n")
+            append("while [ \$MI -lt 50 ] && ! grep -q '^kernelsu[[:space:]]' /proc/modules 2>/dev/null; do MI=\$((MI+1)); sleep 0.1; done\n")
             append("grep -q '^kernelsu[[:space:]]' /proc/modules 2>/dev/null && \\\n")
-            append("  echo \"[+] KernelSU module resident\" >>\"\$LOG\" || \\\n")
-            append("  echo '[!] kernelsu module not resident in /proc/modules' >>\"\$LOG\"\n")
+            append("  echo \"[+] KernelSU module resident (after \${MI}00 ms)\" >>\"\$LOG\" || \\\n")
+            append("  echo '[!] kernelsu module not resident after 5 s (late-load is asynchronous; the engine gate will confirm)' >>\"\$LOG\"\n")
             /* Cold-start the manager for the app's launch: a manager process
              * left over from before the escalation (the user had it open to
              * check things) crashes when the launch intent resumes it against

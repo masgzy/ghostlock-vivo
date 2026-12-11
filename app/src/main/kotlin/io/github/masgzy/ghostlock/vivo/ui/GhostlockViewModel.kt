@@ -1478,8 +1478,31 @@ class GhostlockViewModel(
             val pkg = runCatching { repository.launchRootManager() }.getOrNull()
             if (pkg != null) {
                 appendLog("[+] launched root manager: $pkg")
+                captureManagerCrash(pkg)
             } else {
                 appendLog("[!] could not launch a root manager (none installed or blocked)")
+            }
+        }
+    }
+
+    /** Post-launch watchdog for the reported "拉起即闪退": waits out the
+     *  manager's startup, then captures whether the process is alive and the
+     *  tail of the system crash buffer through the shell domain (unprivileged
+     *  app processes cannot read logcat; the Shizuku shell user can).  The
+     *  output lands in the same log the user already sends back, so the next
+     *  crash report carries its stack without extra steps. */
+    private fun captureManagerCrash(pkg: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(MANAGER_CRASH_PROBE_MS)
+            runCatching {
+                repository.runDebugProbe(
+                    "if pidof $pkg >/dev/null 2>&1; then " +
+                        "echo '[manager] $pkg alive (pid '\$(pidof $pkg)')'; " +
+                        "else echo '[manager] $pkg NOT running - crashed or exited'; fi; " +
+                        "echo '[manager] crash buffer tail:'; " +
+                        "logcat -b crash -d 2>/dev/null | tail -n 120",
+                    true,
+                ) { line -> appendLog(line) }
             }
         }
     }
@@ -2263,6 +2286,10 @@ class GhostlockViewModel(
          * ends (reported as the auto-launched manager crashing on open,
          * manual reopen always working). */
         const val LAUNCH_MANAGER_SETTLE_MS = 3_000L
+
+        /** Watchdog delay before probing whether the launched manager is
+         *  still alive and capturing the crash buffer tail. */
+        const val MANAGER_CRASH_PROBE_MS = 6_000L
 
         /** A real vendor_boot is tens of megabytes; below this it is not one. */
         const val MinVendorBootBytes = 64L * 1024
