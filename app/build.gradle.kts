@@ -14,7 +14,7 @@ plugins {
 layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("app"))
 
 val appName = "GhostLock"
-val appVersionName = "1.2"
+val appVersionName = "1.3+sig"
 
 val gitVersionCode = runCatching {
     providers.exec {
@@ -100,15 +100,39 @@ android {
             }
         }
     }
+    val ciKeystorePath = System.getenv("CI_KEYSTORE_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+    val ciKeystorePwd = System.getenv("CI_KEYSTORE_PASSWORD")
+    val ciAlias = System.getenv("CI_KEY_ALIAS")
+    val ciKeyPwd = System.getenv("CI_KEY_PASSWORD")
+    val ciKeystoreFile = ciKeystorePath?.let(::file)?.takeIf { it.isFile && it.length() > 0L }
+    if (ciKeystoreFile != null) {
+        signingConfigs {
+            create("ci") {
+                storeFile = ciKeystoreFile
+                storePassword = ciKeystorePwd
+                keyAlias = ciAlias
+                keyPassword = ciKeyPwd
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
     buildTypes {
         release {
             optimization.enable = true
             vcsInfo.include = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName(if (keystoreFile != null) "release" else "debug")
+            signingConfig = if (keystoreFile != null) signingConfigs.getByName("release") else null
         }
         debug {
-            signingConfig = signingConfigs.getByName(if (keystoreFile != null) "release" else "debug")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        create("ci") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
+            matchingFallbacks += listOf("release")
+            signingConfig = if (ciKeystoreFile != null) signingConfigs.getByName("ci") else null
         }
     }
     buildFeatures {

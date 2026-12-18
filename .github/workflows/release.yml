@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-unsigned:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          java-version: 21
+          distribution: zulu
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test extractor
+        working-directory: tools/extract_rs
+        run: cargo test --release --features http
+      - name: Test TimerRoot parsers
+        run: |
+          cc -Wall -Wextra -Ithird_party/timerroot -DIC_SYMS_HAVE_ZLIB third_party/timerroot/tests/geo_test.c third_party/timerroot/ic_syms.c -lz -o /tmp/geo_test
+          /tmp/geo_test third_party/timerroot/tests/ic-syms-geo.txt
+          cc -Wall -Ithird_party/timerroot -DIC_SYMS_HAVE_ZLIB third_party/timerroot/tests/cred_discovery_test.c third_party/timerroot/ic_syms.c -lz -lpthread -o /tmp/cred_discovery_test
+          /tmp/cred_discovery_test
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Set up ONDK
+        run: |
+          ONDK_VERSION=r30.1
+          mkdir -p "$RUNNER_TEMP/ondk"
+          curl -fL "https://github.com/topjohnwu/ondk/releases/download/${ONDK_VERSION}/ondk-${ONDK_VERSION}-linux.tar.xz" -o "$RUNNER_TEMP/ondk.tar.xz"
+          tar -C "$RUNNER_TEMP/ondk" --strip-components=1 -xf "$RUNNER_TEMP/ondk.tar.xz"
+          rustup toolchain link ondk "$RUNNER_TEMP/ondk/toolchains/rust"
+      - name: Build native runtime
+        run: |
+          export ANDROID_NDK_HOME="$RUNNER_TEMP/ondk" NDK_ROOT="$RUNNER_TEMP/ondk"
+          make -C src -j"$(nproc)" ghostlock
+          sh third_party/timerroot/build.sh "$PWD/build/native/libtimerroot.so" pd2571
+      - name: Build unsigned Release APK
+        run: |
+          export ONDK_HOME="$RUNNER_TEMP/ondk" ANDROID_NDK_HOME="$RUNNER_TEMP/ondk" NDK_ROOT="$RUNNER_TEMP/ondk"
+          ./gradlew :profile-core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
+      - name: Rename unsigned APK
+        run: |
+          VERSION=$(sed -nE 's/^[[:space:]]*val appVersionName = "([^"]+)".*/\\1/p' app/build.gradle.kts | head -1)
+          APK=$(find build/app/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          test -n "$APK"
+          mv "$APK" "build/app/outputs/apk/release/GhostlockVivo-${VERSION}-unsigned.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-release-apks
+          path: build/app/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+
+  sign-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-unsigned
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned-release-apks
+          path: unsigned-apks
+      - name: Sign and verify release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set +x
+          test -n "$KEYSTORE_BASE64" || { echo "::error::Missing release-signing Environment secrets"; exit 1; }
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/release-signing.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          STORE_INFO=$(keytool -list -keystore "$KEYSTORE" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>&1)
+          STORE_TYPE=$(printf '%s\n' "$STORE_INFO" | sed -n 's/^Keystore type: //p' | head -1)
+          case "$STORE_TYPE" in JKS|PKCS12) ;; *) echo "::error::Unsupported or unreadable keystore type"; exit 1 ;; esac
+          TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mkdir -p signed-apks
+          for APK in unsigned-apks/*.apk; do
+            name=$(basename "$APK" | sed 's/-unsigned\\.apk$/.apk/')
+            "$TOOLS/zipalign" -f -p 4 "$APK" "signed-apks/$name.aligned"
+            "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-type "$STORE_TYPE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "signed-apks/$name" "signed-apks/$name.aligned"
+            rm "signed-apks/$name.aligned"
+            "$TOOLS/zipalign" -c 4 "signed-apks/$name"
+            "$TOOLS/apksigner" verify --verbose --print-certs "signed-apks/$name"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-release-apks
+          path: signed-apks/*.apk
+          if-no-files-found: error
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-unsigned, sign-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-release-apks
+          path: signed-apks
+      - name: Publish release and clean legacy APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          This release uses the replacement project signing key. The previous shared signing key had a risk of exposure; no actual leak is known. Android treats the replacement signature as a different signer, so installing this APK may require uninstalling the previous app first. CorePatch N may bypass signature verification on compatible devices; compatibility depends on the device and Android version: https://github.com/LSPosed/CorePatch/releases.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --title "GhostLock $GITHUB_REF_NAME — 签名密钥更新" --notes-file "$RUNNER_TEMP/notes.md" --prerelease signed-apks/*.apk
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id, .name] | @tsv' > "$RUNNER_TEMP/artifacts.tsv"
+          while IFS=$'\t' read -r artifact_id artifact_name; do
+            case "$artifact_name" in
+              GhostLock-release|GhostlockVivo-release.apk) gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" ;;
+            esac
+          done < "$RUNNER_TEMP/artifacts.tsv"

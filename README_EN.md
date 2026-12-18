@@ -1,6 +1,9 @@
 # GhostLock-App
 
-[中文](README_ZH.md)
+[中文](README.md)
+
+> [!CAUTION]
+> **Signing key change (v1.3+sig):** Previous builds used a shared signing key that carries a risk of exposure; there is currently no known evidence of an actual leak. Android does not allow an APK signed with a different certificate to update an installed copy. Back up any data you need, uninstall the old app, then install the new APK. If you do not want to uninstall, you may try the signature-verification patch in [LSPosed CorePatch N](https://github.com/LSPosed/CorePatch/releases) on a compatible device. Compatibility is not guaranteed.
 
 GhostLock uses CVE-2026-43499 to gain temporary root on supported Android kernels and load KernelSU.
 

@@ -93,11 +93,15 @@ jobs:
       - name: Link ONDK Rust toolchain
         run: rustup toolchain link ondk "${{ runner.temp }}/ondk/toolchains/rust"
 
-      - name: Decode Android signing key
+      - name: Decode CI-only Android signing key
         if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+          CI_KEYSTORE_BASE64: ${{ secrets.CI_KEYSTORE_BASE64 }}
+        run: |
+          set +x
+          test -n "$CI_KEYSTORE_BASE64" || { echo "::error::Missing CI signing key"; exit 1; }
+          umask 077
+          printf '%s' "$CI_KEYSTORE_BASE64" | base64 -d > ci-keystore.p12
 
       - name: Build Ghostlock binary
         run: |
@@ -125,18 +129,28 @@ jobs:
           export ONDK_HOME="${{ runner.temp }}/ondk"
           export ANDROID_NDK_HOME="$ONDK_HOME"
           export NDK_ROOT="$ONDK_HOME"
-          export KEYSTORE_PATH="../keystore.jks"
-          export KEYSTORE_PASS="${{ secrets.KEYSTORE_PASSWORD }}"
-          export KEY_ALIAS="${{ secrets.KEY_ALIAS }}"
-          export KEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
-          ./gradlew :profile-core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          ./gradlew :profile-core:test :app:testDebugUnitTest --no-daemon
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            export CI_KEYSTORE_PATH="$PWD/ci-keystore.p12"
+            export CI_KEYSTORE_PASSWORD="${{ secrets.CI_KEYSTORE_PASSWORD }}"
+            export CI_KEY_ALIAS="${{ secrets.CI_KEY_ALIAS }}"
+            export CI_KEY_PASSWORD="${{ secrets.CI_KEY_PASSWORD }}"
+            ./gradlew :app:assembleCi --no-daemon
+          else
+            ./gradlew :app:assembleDebug --no-daemon
+          fi
 
       - name: Strip Ghostlock binary
         run: |
           "${{ runner.temp }}/ondk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-all build/native/ghostlock || true
 
-      - name: Rename Release APK
-        run: mv build/app/outputs/apk/release/*.apk GhostlockVivo-release.apk
+      - name: Rename CI or Debug APK
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            mv build/app/outputs/apk/ci/*.apk GhostlockVivo-ci.apk
+          else
+            mv build/app/outputs/apk/debug/*.apk GhostlockVivo-debug.apk
+          fi
 
       - name: Prepare extractor binaries
         run: |
@@ -160,11 +174,20 @@ jobs:
           zip -r "$GITHUB_WORKSPACE/GhostLock-kernel-profiles.zip" .
           unzip -l "$GITHUB_WORKSPACE/GhostLock-kernel-profiles.zip" | tail -5
 
-      - name: Upload Release APK
+      - name: Upload CI APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:
-          name: GhostLock-release
-          path: GhostlockVivo-release.apk
+          name: GhostLock-ci
+          path: GhostlockVivo-ci.apk
+          archive: false
+
+      - name: Upload Debug APK
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: GhostLock-debug
+          path: GhostlockVivo-debug.apk
           archive: false
 
       - name: Upload kernel profiles
@@ -201,6 +224,10 @@ jobs:
           name: ghostlock-extract-android-arm64
           path: tools/extract_rs/ghostlock-extract-android-arm64
           archive: false
+
+      - name: Remove temporary CI signing key
+        if: always()
+        run: rm -f ci-keystore.p12
 
   # The extractor jobs no longer gate the pre-release: the APK (the
   # artifact people actually download) publishes as soon as build-apk is
@@ -249,7 +276,7 @@ jobs:
 
       - name: Append extractor to the pre-release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd tools/extract_rs/bin
           shasum -a 256 ghostlock-extract-macos-universal > ghostlock-extract-macos-universal.sha256
@@ -297,7 +324,7 @@ jobs:
 
       - name: Append extractor to the pre-release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           cd tools/extract_rs/bin
@@ -337,7 +364,7 @@ jobs:
           chmod +x release-files/ghostlock release-files/ghostlock-extract-* || true
 
           cd release-files
-          for f in GhostlockVivo-release.apk ghostlock libtimerroot.so ghostlock-extract-* GhostLock-kernel-profiles.zip; do
+          for f in GhostlockVivo-ci.apk ghostlock libtimerroot.so ghostlock-extract-* GhostLock-kernel-profiles.zip; do
             if [ -f "$f" ]; then
               sha256sum "$f"
             fi
@@ -368,7 +395,7 @@ jobs:
               checksums = f.read().strip()
 
           lines = [
-              "### GhostLock Pre-release",
+              "### GhostLock CI Pre-release",
               "",
               f"- **Version**: `v{version}` (`{commit_count}`)",
               f"- **Commit**: [`{short_hash}`](https://github.com/{repo}/commit/{sha})",
@@ -379,7 +406,7 @@ jobs:
               "```",
               "",
               "#### Files",
-              "- `GhostlockVivo-release.apk`: GhostLock Android Application",
+              "- `GhostlockVivo-ci.apk`: GhostLock Android CI Application (.ci package)",
               "- `ghostlock`: Standalone GhostLock native binary (Android arm64-v8a)",
               "- `libtimerroot.so`: TimerRoot (CVE-2026-98260) core, config-driven via the extended ic-syms table",
               "- `GhostLock-kernel-profiles.zip`: Bundled kernel profiles (HOCON)",
@@ -399,15 +426,10 @@ jobs:
               f.write(notes)
           PY
 
-      - name: Update Git Tag
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f pre-release
-          git push -f origin pre-release
-          gh release edit pre-release --target ${{ github.sha }} 2>/dev/null || true
+      - name: Update pre-release target
+        run: gh release edit pre-release --target "${GITHUB_SHA}" 2>/dev/null || true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
 
       - name: Upload Pre-release
         # v3.x runs on Node 24 (v2 targeted Node 20, deprecated 2026-09).
@@ -415,12 +437,12 @@ jobs:
         with:
           tag_name: pre-release
           target_commitish: ${{ github.sha }}
-          name: GhostLock Pre-release
+          name: GhostLock CI Pre-release
           body_path: release-notes.md
           prerelease: true
           files: release-files/*
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   post_telegram:
     needs: [build-apk, build-extractor-macos, build-extractor-windows]
