@@ -124,7 +124,7 @@ jobs:
       # build, one Kotlin compiler daemon startup, and the test workers +
       # assemble tasks share the 4 cores (a failed test aborts before the
       # APK is assembled, same fail-fast as before).
-      - name: Test & build release APK
+      - name: Test & build CI or Debug APK
         run: |
           export ONDK_HOME="${{ runner.temp }}/ondk"
           export ANDROID_NDK_HOME="$ONDK_HOME"
