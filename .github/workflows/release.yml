@@ -50,7 +50,7 @@ jobs:
           ./gradlew :profile-core:test :app:testDebugUnitTest :app:assembleRelease --no-daemon
       - name: Rename unsigned APK
         run: |
-          VERSION=$(sed -nE 's/^[[:space:]]*val appVersionName = "([^"]+)".*/\\1/p' app/build.gradle.kts | head -1)
+          VERSION=$(sed -nE 's/^[[:space:]]*val appVersionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)
           APK=$(find build/app/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
           test -n "$APK"
           mv "$APK" "build/app/outputs/apk/release/GhostlockVivo-${VERSION}-unsigned.apk"
@@ -97,14 +97,17 @@ jobs:
           test -n "$STORE_TYPE" || { echo "::error::Unsupported or unreadable keystore type"; exit 1; }
           TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           mkdir -p signed-apks
-          for APK in unsigned-apks/*.apk; do
-            name=$(basename "$APK" | sed 's/-unsigned\\.apk$/.apk/')
+          count=0
+          while IFS= read -r -d '' APK; do
+            count=$((count + 1))
+            name=$(basename "$APK" | sed 's/-unsigned\.apk$/.apk/')
             "$TOOLS/zipalign" -f -p 4 "$APK" "signed-apks/$name.aligned"
             "$TOOLS/apksigner" sign --ks "$KEYSTORE" --ks-type "$STORE_TYPE" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "signed-apks/$name" "signed-apks/$name.aligned"
             rm "signed-apks/$name.aligned"
             "$TOOLS/zipalign" -c 4 "signed-apks/$name"
             "$TOOLS/apksigner" verify --verbose --print-certs "signed-apks/$name"
-          done
+          done < <(find unsigned-apks -type f -name '*.apk' -print0)
+          test "$count" -gt 0 || { echo "::error::No APKs found"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: signed-release-apks
