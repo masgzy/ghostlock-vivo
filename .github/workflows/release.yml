@@ -88,7 +88,7 @@ jobs:
           test -s "$KEYSTORE"
           STORE_TYPE=""
           for CANDIDATE in PKCS12 JKS; do
-            if keytool -list -keystore "$KEYSTORE" -storetype "$CANDIDATE" \\
+            if keytool -list -keystore "$KEYSTORE" -storetype "$CANDIDATE" \
               -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
               STORE_TYPE="$CANDIDATE"
               break
